@@ -24,6 +24,7 @@ from app import (
     check_and_send_deadline_notifications,
     db,
     ensure_schema_upgrades,
+    notify_results_confirmed,
 )
 
 # Single upcoming matchweek: kickoff 10/01/2030 12:00 UK (== UTC in January), so the
@@ -503,6 +504,29 @@ def test_status_endpoint_reports_whether_device_is_linked(ctx):
 
     assert client.post('/notifications/status', json={'endpoint': subscription.endpoint}).get_json() == {'subscribed': True}
     assert client.post('/notifications/status', json={'endpoint': 'https://nope'}).get_json() == {'subscribed': False}
+
+
+def test_results_confirmed_failed_delivery_is_retried_by_scheduler(ctx, monkeypatch):
+    user = _make_user()
+    competition = _make_competition(user)
+    _subscribe(user)
+    _prefs(user, results_confirmed=True)
+
+    monkeypatch.setattr(app_module, 'webpush', lambda **kwargs: (_ for _ in ()).throw(_push_error(503)))
+    notify_results_confirmed(competition, 1)
+
+    delivery = NotificationDelivery.query.one()
+    assert delivery.status == 'failed'
+    assert delivery.attempts == 1
+
+    sent = []
+    monkeypatch.setattr(app_module, 'webpush', lambda **kwargs: sent.append(kwargs))
+    check_and_send_deadline_notifications(now=datetime(2030, 1, 11, 9, 0))
+
+    assert len(sent) == 1
+    delivery = NotificationDelivery.query.one()
+    assert delivery.status == 'sent'
+    assert delivery.attempts == 2
 
 
 def test_notifications_page_shows_enable_and_update_controls(ctx):

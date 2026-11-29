@@ -1645,6 +1645,19 @@ def test_notifications_subscribe_rejects_invalid_payload(client, monkeypatch):
     assert response.status_code == 400
 
 
+def test_notifications_subscribe_rejects_untrusted_push_host(client, monkeypatch):
+    import app as app_module
+    monkeypatch.setattr(app_module, 'NOTIFICATIONS_ENABLED', True)
+
+    _register_and_login(client, 'badhost@example.com', '07333330012')
+
+    response = client.post('/notifications/subscribe', json={
+        'endpoint': 'https://example.com/not-a-push-service',
+        'keys': {'p256dh': 'test-p256dh', 'auth': 'test-auth'},
+    })
+    assert response.status_code == 400
+
+
 def test_check_and_send_deadline_notifications_sends_and_dedupes(client, monkeypatch):
     import app as app_module
     from app import (

@@ -111,6 +111,10 @@ Treat reset links as credentials: redact `token` query parameters in reverse-pro
    os.environ['LFS_SECRET_KEY'] = '<set-a-long-random-secret>'
    os.environ['LFS_DB_PATH'] = '/home/<your_pythonanywhere_username>/LastFanStandingApp/instance/last_fan_standing.db'
    os.environ['LFS_NOTIFICATIONS'] = '1'
+   os.environ['LFS_VAPID_SUBJECT'] = 'https://lastfanstanding.uk'
+   # Optional: pin an explicit private key file path if you don't want the default
+   # /instance/vapid_private_key.pem location.
+   # os.environ['LFS_VAPID_PRIVATE_KEY_FILE'] = '/home/<your_pythonanywhere_username>/private/lfs-vapid.pem'
 
    from app import app as application
    ```
@@ -126,11 +130,15 @@ Treat reset links as credentials: redact `token` query parameters in reverse-pro
      (local use). Under WSGI on PythonAnywhere it does not run, so create a **Scheduled task**
      (Tasks tab) running **hourly** with this command:
    ```bash
-   workon lfs-venv && cd /home/<your_pythonanywhere_username>/LastFanStandingApp && LFS_DB_PATH=/home/<your_pythonanywhere_username>/LastFanStandingApp/instance/last_fan_standing.db LFS_NOTIFICATIONS=1 ./run_notification_job.sh
+   workon lfs-venv && cd /home/<your_pythonanywhere_username>/LastFanStandingApp && LFS_DB_PATH=/home/<your_pythonanywhere_username>/LastFanStandingApp/instance/last_fan_standing.db LFS_NOTIFICATIONS=1 LFS_VAPID_SUBJECT=https://lastfanstanding.uk ./run_notification_job.sh
    ```
    - The task must see the same `LFS_DB_PATH` as the WSGI file (environment variables set in the
      WSGI file are *not* visible to scheduled tasks), and `LFS_NOTIFICATIONS=1`, otherwise it exits
      silently without sending anything.
+   - Keep `LFS_VAPID_SUBJECT` the same for the web app and scheduled task (`https://lastfanstanding.uk`
+     for this deployment).
+   - PythonAnywhere free accounts only support one scheduled task per day and outbound internet is
+     allowlisted, so reliable hourly push delivery requires a paid account.
    - Output goes to `instance/notifications.log`. A lock file (`instance/notification_job.lock`)
      stops two runs overlapping. The job creates any missing tables/columns itself, so no manual
      migration step is needed - but back up the database first:
@@ -140,8 +148,9 @@ Treat reset links as credentials: redact `token` query parameters in reverse-pro
    - Hourly timing: reminders use wide windows (48h reminder: 24-48h before the deadline; 24h
      reminder: 0-24h before; "selections revealed": up to 6h after) so an hourly task never misses
      one, but a reminder can arrive up to an hour "late" relative to the exact 48h/24h mark.
-   - The VAPID key pair lives in `instance/vapid_private_key.pem` (created automatically, never
-     commit it). Keep the same file on PythonAnywhere or every device will have to re-enable.
+   - The VAPID key pair lives in `instance/vapid_private_key.pem` by default (created automatically,
+     never commit it). You can override this with `LFS_VAPID_PRIVATE_KEY_FILE`.
+   - Keep the same private key file on PythonAnywhere or every device will have to re-enable.
 
 10. Who receives each notification (evaluated per competition, at the moment of sending, using the
     app's own lives calculation):

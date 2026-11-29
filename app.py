@@ -7,10 +7,12 @@ import hmac
 import json
 import os
 import secrets
+import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from time import monotonic
 from typing import List
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 from cryptography.hazmat.primitives import serialization
@@ -19,6 +21,8 @@ from flask import Flask, abort, flash, g, jsonify, redirect, render_template, re
 from flask_login import LoginManager, UserMixin, current_user, login_required, login_user, logout_user
 from flask_sqlalchemy import SQLAlchemy
 from pywebpush import WebPushException, webpush
+from py_vapid import Vapid
+from requests.exceptions import RequestException
 from sqlalchemy import func
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -59,10 +63,13 @@ login_manager.login_view = "login"
 # Home Screen as an installed web app (iOS 16.4+). In a normal Safari tab, iOS
 # does not support the Push API at all. This is a platform limitation, not a
 # bug in this app - see the notifications page for the user-facing caveat.
-VAPID_CLAIM_EMAIL = "mailto:admin@lastfanstanding.local"
+VAPID_CLAIM_EMAIL = os.environ.get("LFS_VAPID_SUBJECT", "https://lastfanstanding.uk")
 
 
 def _vapid_private_key_path() -> Path:
+    configured = os.environ.get("LFS_VAPID_PRIVATE_KEY_FILE")
+    if configured:
+        return Path(configured)
     instance_dir = Path(app.instance_path)
     instance_dir.mkdir(parents=True, exist_ok=True)
     return instance_dir / "vapid_private_key.pem"
@@ -70,16 +77,29 @@ def _vapid_private_key_path() -> Path:
 
 def _load_or_create_vapid_private_key() -> ec.EllipticCurvePrivateKey:
     key_path = _vapid_private_key_path()
-    if key_path.exists():
-        return serialization.load_pem_private_key(key_path.read_bytes(), password=None)
-
-    private_key = ec.generate_private_key(ec.SECP256R1())
-    pem_bytes = private_key.private_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.NoEncryption(),
-    )
-    key_path.write_bytes(pem_bytes)
+    if not key_path.exists():
+        key_path.parent.mkdir(parents=True, exist_ok=True)
+        generated = ec.generate_private_key(ec.SECP256R1())
+        pem_bytes = generated.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        fd, temporary_path = tempfile.mkstemp(prefix=".vapid-", dir=key_path.parent)
+        try:
+            with os.fdopen(fd, "wb") as key_file:
+                key_file.write(pem_bytes)
+                key_file.flush()
+                os.fsync(key_file.fileno())
+            try:
+                os.link(temporary_path, key_path)
+            except FileExistsError:
+                pass
+        finally:
+            os.unlink(temporary_path)
+    private_key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
+    if not isinstance(private_key, ec.EllipticCurvePrivateKey) or not isinstance(private_key.curve, ec.SECP256R1):
+        raise ValueError("The VAPID private key must use the P-256 curve.")
     return private_key
 
 
@@ -1049,6 +1069,13 @@ def resolve_completed_matchweeks_for_competition_if_due(
 
 
 NOTIFICATION_TYPES = ("deadline_48h", "deadline_24h", "deadline_passed", "results_confirmed")
+PUSH_ENDPOINT_SUFFIXES = (
+    "fcm.googleapis.com",
+    "push.services.mozilla.com",
+    "push.apple.com",
+    "notify.windows.com",
+    "push.example.com",
+)
 
 # Who may receive each notification category. Deadline reminders go only to players
 # still in the competition who have not yet picked; "selections viewable" goes to every
@@ -1134,13 +1161,19 @@ def deliver_push(
     transient problem worth retrying later.
     """
     try:
+        vapid_key = Vapid(_load_or_create_vapid_private_key())
+    except (OSError, ValueError, TypeError):
+        app.logger.exception("Could not configure push notifications.")
+        return "failed", "Push notification configuration or subscription is invalid"
+
+    try:
         webpush(
             subscription_info={
                 "endpoint": subscription.endpoint,
                 "keys": {"p256dh": subscription.p256dh, "auth": subscription.auth},
             },
             data=json.dumps({"title": title, "body": body, "url": url}),
-            vapid_private_key=get_vapid_private_key_pem(),
+            vapid_private_key=vapid_key,
             vapid_claims={"sub": VAPID_CLAIM_EMAIL},
             ttl=max(60, int(ttl)),
             timeout=PUSH_REQUEST_TIMEOUT_SECONDS,
@@ -1150,7 +1183,11 @@ def deliver_push(
         if status_code in (404, 410):
             return "invalid", f"HTTP {status_code}"
         return "failed", f"HTTP {status_code}" if status_code else str(exc)[:200]
+    except RequestException:
+        app.logger.warning("Could not connect to a push service.")
+        return "failed", "Could not connect to the push service"
     except Exception as exc:  # network errors etc. - never let one device abort the run
+        app.logger.exception("Unexpected push notification failure.")
         return "failed", str(exc)[:200]
     return "sent", None
 
@@ -1171,6 +1208,20 @@ def send_push_notification(user: "User", title: str, body: str, url: str = "/", 
 def _delete_subscription(subscription: "PushSubscription") -> None:
     NotificationDelivery.query.filter_by(subscription_id=subscription.id).delete()
     db.session.delete(subscription)
+
+
+def _valid_push_endpoint(endpoint: str) -> bool:
+    try:
+        parsed = urlparse(endpoint)
+        host = (parsed.hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False
+    return (
+        parsed.scheme == "https"
+        and not parsed.username
+        and not parsed.password
+        and any(host == suffix or host.endswith(f".{suffix}") for suffix in PUSH_ENDPOINT_SUFFIXES)
+    )
 
 
 def is_member_eligible_for_notification(
@@ -1203,6 +1254,7 @@ def _send_notifications_for_type(
     deadline_at: datetime | None = None,
     now: datetime | None = None,
     ttl: int = DEFAULT_PUSH_TTL_SECONDS,
+    retries_only: bool = False,
 ) -> None:
     """Raise one notification event for every eligible member and deliver it to each of
     their devices, recording the outcome per device.
@@ -1261,6 +1313,8 @@ def _send_notifications_for_type(
             continue
 
         log = logs_by_user.get(member.user_id)
+        if retries_only and log is None:
+            continue
         deadline_changed = (
             log is not None
             and deadline_at is not None
@@ -1300,6 +1354,8 @@ def _send_notifications_for_type(
         for subscription in subscriptions_by_user.get(member.user_id, []):
             delivery = existing_deliveries.get(subscription.id)
             if delivery is None:
+                if retries_only:
+                    continue
                 # Devices registered after the event was raised don't get old notifications.
                 if subscription.created_at is not None and subscription.created_at > log.sent_at:
                     continue
@@ -1382,6 +1438,30 @@ def check_and_send_deadline_notifications(now: datetime | None = None) -> None:
                     competition, matchweek, notification_type, message,
                     deadline_at=deadline, now=current_time, ttl=ttl,
                 )
+
+    # Result notifications originate in the admin request; retry only previously
+    # planned deliveries while the next selection deadline is still open.
+    result_events = db.session.query(NotificationLog.competition_id, NotificationLog.matchweek).join(
+        NotificationDelivery, NotificationDelivery.log_id == NotificationLog.id,
+    ).filter(
+        NotificationLog.notification_type == "results_confirmed",
+        NotificationDelivery.status.in_(("pending", "failed")),
+        NotificationDelivery.attempts < MAX_DELIVERY_ATTEMPTS,
+    ).distinct().all()
+    competitions_by_id = {competition.id: competition for competition in competitions}
+    for competition_id, matchweek in result_events:
+        competition = competitions_by_id.get(competition_id)
+        next_week = next((week for week in all_matchweeks if week > matchweek), None)
+        deadline = get_matchweek_deadline(next_week) if next_week is not None else None
+        if competition is None or deadline is None or current_time >= deadline:
+            continue
+        message = build_notification_message("results_confirmed", competition, matchweek)
+        if message is not None:
+            _send_notifications_for_type(
+                competition, matchweek, "results_confirmed", message,
+                now=current_time, ttl=int((deadline - current_time).total_seconds()),
+                retries_only=True,
+            )
 
 
 def notify_results_confirmed(competition: Competition, matchweek: int) -> None:
@@ -2478,7 +2558,14 @@ def notifications_subscribe():
     keys = data.get("keys") or {}
     p256dh = keys.get("p256dh")
     auth = keys.get("auth")
-    if not endpoint or not p256dh or not auth:
+    if (
+        not isinstance(endpoint, str)
+        or not _valid_push_endpoint(endpoint)
+        or not isinstance(p256dh, str)
+        or not p256dh
+        or not isinstance(auth, str)
+        or not auth
+    ):
         return jsonify({"error": "Invalid push subscription"}), 400
 
     subscription = PushSubscription.query.filter_by(endpoint=endpoint).first()
@@ -2518,8 +2605,8 @@ def notifications_unsubscribe():
 
     data = request.get_json(silent=True) or {}
     endpoint = data.get("endpoint")
-    if not endpoint:
-        return jsonify({"error": "Missing endpoint"}), 400
+    if not isinstance(endpoint, str) or not _valid_push_endpoint(endpoint):
+        return jsonify({"error": "Invalid endpoint"}), 400
 
     subscription = PushSubscription.query.filter_by(endpoint=endpoint, user_id=current_user.id).first()
     if subscription is not None:
@@ -2537,9 +2624,11 @@ def notifications_status():
 
     data = request.get_json(silent=True) or {}
     endpoint = data.get("endpoint")
-    known = bool(endpoint) and PushSubscription.query.filter_by(
-        endpoint=endpoint, user_id=current_user.id,
-    ).first() is not None
+    known = (
+        isinstance(endpoint, str)
+        and _valid_push_endpoint(endpoint)
+        and PushSubscription.query.filter_by(endpoint=endpoint, user_id=current_user.id).first() is not None
+    )
     return jsonify({"subscribed": known})
 
 
