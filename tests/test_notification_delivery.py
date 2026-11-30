@@ -541,6 +541,19 @@ def test_notifications_page_shows_enable_and_update_controls(ctx):
     assert b'not quite working yet' not in response.data
 
 
+def test_service_worker_is_served_from_root_with_full_scope(ctx):
+    user = _make_user()
+    client = app.test_client()
+    _login(client, user)
+
+    response = client.get('/sw.js')
+
+    assert response.status_code == 200
+    assert response.headers['Service-Worker-Allowed'] == '/'
+    assert b"addEventListener('push'" in response.data
+    assert b"const SW_URL = \"/sw.js\"" in client.get('/notifications').data
+
+
 # --- schema upgrade -----------------------------------------------------------------
 
 def test_schema_upgrade_adds_columns_to_legacy_tables_and_keeps_existing_choices(ctx):

@@ -2640,6 +2640,15 @@ def notifications_vapid_public_key():
     return jsonify({"publicKey": get_vapid_public_key_b64()})
 
 
+# Served from the site root so the worker controls every page, including /notifications.
+@app.route("/sw.js")
+def service_worker():
+    response = send_from_directory(app.static_folder, "sw.js", mimetype="application/javascript")
+    response.headers["Service-Worker-Allowed"] = "/"
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 if __name__ == "__main__":
     with app.app_context():
         db.create_all()

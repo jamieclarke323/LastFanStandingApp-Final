@@ -51,7 +51,7 @@
   <script>
     (function () {
       const VAPID_PUBLIC_KEY = {{ vapid_public_key | tojson }};
-      const SW_URL = {{ url_for('static', filename='sw.js') | tojson }};
+      const SW_URL = {{ url_for('service_worker') | tojson }};
       const TOAST_TEXT = 'Preferences updated \u2713';
 
       const statusEl = document.getElementById('push-status');
