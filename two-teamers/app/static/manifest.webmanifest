@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "Two Teamers",
+  "short_name": "Two Teamers",
+  "description": "Guess the players who represented both football clubs.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#151811",
+  "theme_color": "#151811",
+  "icons": [
+    {
+      "src": "/static/img/two-teamers-app-icon-2026.png",
+      "sizes": "768x768",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

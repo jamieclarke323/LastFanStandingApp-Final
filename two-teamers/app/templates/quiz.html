@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}{{ quiz.home_team }} vs {{ quiz.away_team }} | Two Teamers{% endblock %}
+{% block content %}
+<section class="game-head">
+  {% if not is_home_game %}
+    {% if quiz.is_featured %}<a class="back-link" href="{{ url_for('main.home') }}">Back to home</a>{% else %}<a class="back-link" href="{{ url_for('main.league_fixtures', league_id=quiz.league_id, week=quiz.matchweek) }}">Back to fixtures</a>{% endif %}
+  {% endif %}
+  <p class="eyebrow">{% if quiz.is_featured %}{{ 'Wildcard' if quiz.wildcard else 'Featured fixture' }}{% else %}Matchweek {{ quiz.matchweek }}{% endif %} · {{ quiz.fixture_date.strftime('%d %B %Y') }}</p>
+  <h1>{{ quiz.home_team }} <span>&</span> {{ quiz.away_team }}</h1>
+  <div class="score"><strong id="solved-count">{{ solved_count }}</strong><span>/ {{ quiz.total_players }} found</span></div>
+</section>
+<section class="game-controls">
+  {% if offline_mode %}
+  <a class="text-button" id="return-online" href="{{ url_for('main.quiz_page', quiz_id=quiz.quiz_id) }}">Return to online play (internet required)</a>
+  {% endif %}
+  <form class="guess-form" id="guess-form">
+    <div class="guess-label-row">
+      <label for="guess-input">Name a player who has played for both teams</label>
+      <button class="how-to-play-button" type="button" id="how-to-play-btn">How to play</button>
+    </div>
+    <div><input id="guess-input" type="text" placeholder="Type a surname..." autocomplete="off" {{ 'disabled' if completed or given_up }}><button class="button" type="submit" {{ 'disabled' if completed or given_up }}>Guess</button></div>
+    <div class="quiz-utility-actions">
+      {% if not offline_mode %}<button class="button offline-button" type="button" id="play-offline">Play offline?</button>{% endif %}
+      <button class="button offline-button" type="button" id="share-challenge">Share</button>
+    </div>
+    <small>1999/2000 season onwards only.</small>
+  </form>
+  <p id="offline-status" role="status" aria-live="polite"></p>
+  <div class="game-actions"><button class="text-button" type="button" id="all-clues" {{ 'disabled' if completed or given_up }}>Reveal clues for all</button><button class="text-button danger" type="button" id="give-up" {{ 'disabled' if completed or given_up }}>Give up</button><button class="text-button" type="button" id="share-results" {{ 'hidden' if not (completed or given_up) }}>Share result</button><button class="icon-button" type="button" id="reset" title="Reset game" aria-label="Reset game">&#8635;</button></div>
+  <p class="feedback" id="feedback" aria-live="polite"></p>
+</section>
+<div class="player-grid" id="player-grid">
+{% for player in players %}
+<button class="player-card {{ 'found' if player.found }} {{ 'revealed' if player.revealed }}" type="button" data-index="{{ player.index }}" {{ 'disabled' if player.found }}>
+{% if player.found %}<strong>{{ player.name }}</strong><span>{{ quiz.home_team }}: {{ player.home_years }}</span><span>{{ quiz.away_team }}: {{ player.away_years }}</span>{% if player.nationality %}<span>{{ player.nationality }}</span>{% endif %}{% else %}<span class="card-number">{{ loop.index }}</span><strong>Unknown player</strong><span class="clue-holder">{% for label, value in player.clues %}<span><strong>{{ label }}:</strong> {{ value }}</span>{% else %}Tap for a clue{% endfor %}</span>{% endif %}
+{% if player.found and player.position %}<span>Position: {{ player.position }}</span>{% endif %}
+</button>
+{% endfor %}
+</div>
+<p class="report-link-row"><a class="text-button" href="{{ url_for('main.report_bug') }}">Spotted an error? Contact</a></p>
+<div class="toast" id="correct-toast" role="status">Correct!</div>
+<div class="toast" id="clipboard-toast" role="status">Copied to clipboard!</div>
+<dialog id="share-dialog" class="share-dialog">
+  <form method="dialog">
+    <p class="eyebrow">Full time</p>
+    <h2>Share your results?</h2>
+    <p class="share-dialog-score" id="share-dialog-score"></p>
+    <p>Copy your result to the clipboard and challenge your friends.</p>
+    <div class="share-dialog-actions">
+      <button class="button" type="button" id="copy-share-result">Share results</button>
+      <button class="text-button" type="button" id="dismiss-share-result">Not now</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="clue-dialog"><form method="dialog"><button class="dialog-close" value="cancel" aria-label="Close">&times;</button><p class="eyebrow">Need a hand?</p><h2>Choose a clue <button type="button" class="clue-info-icon" id="clue-info-btn" title="Stats information" aria-label="Stats information">i</button></h2><div class="clue-options {{ 'locked' if clues_locked }}" id="clue-options"><label><input type="checkbox" value="years" {{ 'disabled' if clues_locked }}> Years played</label><label><input type="checkbox" value="initials" {{ 'disabled' if clues_locked }}> Initials</label><label id="nationality-clue-option" {% if not nationality_player_indices %}hidden{% endif %}><input type="checkbox" value="nationality" {{ 'disabled' if clues_locked }}> Nationality</label><label id="position-clue-option" {% if not position_player_indices %}hidden{% endif %}><input type="checkbox" value="position" {{ 'disabled' if clues_locked }}> Position</label></div>{% if ads_enabled %}<div class="ad-gate" id="ad-gate" {{ 'hidden' if not clues_locked }}><p id="ad-gate-message">Watch an ad to unlock clues!</p><button class="button" type="button" id="watch-ad">Watch ad</button></div>{% endif %}<button class="button" value="default" id="show-clues" {{ 'disabled' if clues_locked }}>Reveal clues</button>
+  <button class="text-button danger" type="button" id="give-up-answer" hidden>Give up on this answer</button>
+</form></dialog>
+<script type="application/json" id="quiz-data">{{ {"quizId": quiz.quiz_id, "home": quiz.home_team, "away": quiz.away_team, "completed": completed, "givenUp": given_up, "shareText": share_text, "solvedCount": solved_count, "totalPlayers": quiz.total_players, "adsEnabled": ads_enabled, "nationalityPlayerIndices": nationality_player_indices, "positionPlayerIndices": position_player_indices}|tojson }}</script>
+{% if offline_package %}<script type="application/json" id="offline-package">{{ offline_package|tojson }}</script>{% endif %}
+{% if ads_enabled %}<script type="application/json" id="ads-config">{{ {"provider": "adsense" if adsense_client_id else "simulated"}|tojson }}</script>{% endif %}
+{% endblock %}
+{% block scripts %}{% if ads_enabled and not offline_mode %}{% if adsense_client_id %}<script async {% if adsense_test_mode %}data-adbreak-test="on" {% endif %}src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={{ adsense_client_id|urlencode }}" crossorigin="anonymous"></script>{% endif %}<script src="{{ url_for('static', filename='js/ads.js') }}"></script>{% endif %}<script src="{{ url_for('static', filename='js/offline-game.js') }}"></script><script src="{{ url_for('static', filename='js/offline-quiz.js') }}"></script><script src="{{ url_for('static', filename='js/quiz.js') }}"></script>{% endblock %}
