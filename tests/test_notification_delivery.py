@@ -28,12 +28,12 @@ from app import (
 )
 
 # Single upcoming matchweek: kickoff 10/01/2030 12:00 UK (== UTC in January), so the
-# deadline is 10/01/2030 11:00 UTC.
+# deadline is 10/01/2030 09:00 UTC.
 FIXTURES = [
     {'matchweek': 1, 'fixtures': [{'home_team': 'Spurs', 'away_team': 'Leeds', 'location': 'X', 'date': '10/01/2030 12:00'}]},
     {'matchweek': 2, 'fixtures': [{'home_team': 'Man City', 'away_team': 'Sunderland', 'location': 'X', 'date': '17/01/2030 12:00'}]},
 ]
-DEADLINE = datetime(2030, 1, 10, 11, 0)
+DEADLINE = datetime(2030, 1, 10, 9, 0)
 IN_48H_WINDOW = DEADLINE - timedelta(hours=47)
 IN_24H_WINDOW = DEADLINE - timedelta(hours=23)
 LONG_AGO = datetime(2020, 1, 1)

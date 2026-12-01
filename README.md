@@ -11,6 +11,7 @@ A Flask-based MVP for a Last Man Standing style football prediction game.
 - Home page showing the current weekend pick
 - Fixtures, league table, and view-selections screens
 - Basic elimination logic using three lives per competition
+- Pick submissions close three hours before the first kickoff in each matchweek.
 
 ## Ending a competition and recording results
 

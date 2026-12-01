@@ -4,7 +4,7 @@
     <h1>View selections</h1>
     <h2>Matchweek {{ matchweek }} leaderboard</h2>
     {% if deadline and not current_week_revealed %}
-      <p class="page-intro">Submission deadline: {{ deadline.strftime('%d %b %Y %H:%M') }}</p>
+      <p class="page-intro">Submission deadline: {{ deadline_display.strftime('%d %b %Y %H:%M') }} UK time</p>
     {% endif %}
 
     {% if current_week_revealed %}

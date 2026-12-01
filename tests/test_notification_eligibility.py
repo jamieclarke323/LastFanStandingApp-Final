@@ -30,7 +30,7 @@ from app import (
 # Matchweeks 1-3 are in the past (used to eliminate players); 4 is the upcoming week the
 # deadline reminders target; 5 exists so "new matchweek open" has somewhere to point.
 # Kickoffs are UK winter time, so 12:00 UK == 12:00 UTC and the MW4 deadline is
-# kickoff - 1h = 10/01/2030 11:00 UTC.
+# kickoff - 3h = 10/01/2030 09:00 UTC.
 FIXTURES = [
     {'matchweek': 1, 'fixtures': [{'home_team': 'Arsenal', 'away_team': 'Coventry', 'location': 'X', 'date': '01/01/2026 12:00'}]},
     {'matchweek': 2, 'fixtures': [{'home_team': 'Chelsea', 'away_team': 'Everton', 'location': 'X', 'date': '08/01/2026 12:00'}]},
@@ -41,10 +41,10 @@ FIXTURES = [
 UPCOMING_MATCHWEEK = 4
 PAST_WEEKS = [(1, 'Arsenal', 'Coventry'), (2, 'Chelsea', 'Everton'), (3, 'Liverpool', 'Fulham')]
 
-BEFORE_ANY_WINDOW = datetime(2030, 1, 7, 11, 30)
-IN_48H_WINDOW = datetime(2030, 1, 8, 11, 30)
-IN_24H_WINDOW = datetime(2030, 1, 9, 11, 30)
-AFTER_DEADLINE = datetime(2030, 1, 10, 11, 30)
+BEFORE_ANY_WINDOW = datetime(2030, 1, 7, 9, 30)
+IN_48H_WINDOW = datetime(2030, 1, 8, 9, 30)
+IN_24H_WINDOW = datetime(2030, 1, 9, 9, 30)
+AFTER_DEADLINE = datetime(2030, 1, 10, 9, 30)
 
 _sequence = count(1)
 

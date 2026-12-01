@@ -1,6 +1,6 @@
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 from flask import g
@@ -242,6 +242,60 @@ def test_summary_not_available_before_deadline_and_no_pick_is_explicit(setup_app
     db.session.commit()
     summary = summary_data(client.get(f'/view_selections/{first.id}/1'))
     assert summary['players'][0]['current_pick'] is None
+
+
+def test_three_hour_deadline_locks_picks_and_reveals_at_exact_boundary(setup_app, monkeypatch):
+    client, _, player, _, first, _ = setup_app
+    monkeypatch.setattr(app_module, 'FIXTURES_BY_MATCHWEEK', [
+        {'matchweek': 1, 'fixtures': [
+            {'home_team': 'Chelsea', 'away_team': 'Everton', 'date': '11/07/2030 15:00'},
+            {'home_team': 'Arsenal', 'away_team': 'Coventry', 'date': '10/07/2030 20:00'},
+        ]},
+    ])
+    monkeypatch.setattr(app_module, 'resolve_completed_matchweeks_for_competition_if_due', lambda competition: None)
+
+    class Clock:
+        now = datetime(2030, 7, 10, 15, 59, 59)
+
+        @classmethod
+        def utcnow(cls):
+            return cls.now
+
+        @staticmethod
+        def strptime(value, fmt):
+            return datetime.strptime(value, fmt)
+
+    monkeypatch.setattr(app_module, 'datetime', Clock)
+    Selection.query.filter_by(competition_id=first.id, user_id=player.id).delete()
+    db.session.commit()
+    login(client, player)
+
+    assert app_module.get_matchweek_deadline(1) == datetime(2030, 7, 10, 16, 0)
+    assert b'10 Jul 2030 17:00 UK time' in client.get('/').data
+    before = client.post(f'/submit_pick/{first.id}/1', data={'team': 'Arsenal'})
+    assert before.status_code == 302
+    assert b'picks-summary-data' not in client.get(f'/view_selections/{first.id}/1').data
+
+    Clock.now += timedelta(seconds=1)
+    after = client.post(f'/submit_pick/{first.id}/1', data={'team': 'Coventry'}, follow_redirects=True)
+    assert b'Picks can no longer be changed' in after.data
+    assert Selection.query.filter_by(competition_id=first.id, user_id=player.id).one().team_name == 'Arsenal'
+    assert b'picks-summary-data' in client.get(f'/view_selections/{first.id}/1').data
+
+
+def test_missing_pick_assigned_at_deadline_not_before(setup_app, monkeypatch):
+    _, _, player, _, first, _ = setup_app
+    monkeypatch.setattr(app_module, 'FIXTURES_BY_MATCHWEEK', [
+        {'matchweek': 1, 'fixtures': [
+            {'home_team': 'Arsenal', 'away_team': 'Coventry', 'date': '01/01/2030 12:00'},
+        ]},
+    ])
+    Selection.query.filter_by(competition_id=first.id, user_id=player.id).delete()
+    db.session.commit()
+    app_module.resolve_completed_matchweeks_for_competition(first, now=datetime(2030, 1, 1, 8, 59, 59))
+    assert Selection.query.filter_by(competition_id=first.id, user_id=player.id).count() == 0
+    app_module.resolve_completed_matchweeks_for_competition(first, now=datetime(2030, 1, 1, 9, 0))
+    assert Selection.query.filter_by(competition_id=first.id, user_id=player.id).one().team_name == 'Arsenal'
 
 
 @pytest.mark.parametrize('week', [7, 38])

@@ -269,7 +269,7 @@ def test_upcoming_matchweek_helper_returns_next_pending_week():
     assert get_upcoming_matchweek(datetime(2026, 8, 22, 12, 0)) == 2
 
 
-def test_matchweek_deadline_uses_requested_gmt_cutoffs(monkeypatch):
+def test_matchweek_deadline_is_three_hours_before_first_kickoff(monkeypatch):
     import app as app_module
     from app import get_matchweek_deadline
 
@@ -320,10 +320,10 @@ def test_matchweek_deadline_uses_requested_gmt_cutoffs(monkeypatch):
         },
     ])
 
-    assert get_matchweek_deadline(1) == datetime(2030, 1, 10, 18, 0)
-    assert get_matchweek_deadline(2) == datetime(2030, 1, 17, 10, 0)
-    assert get_matchweek_deadline(3) == datetime(2030, 7, 10, 18, 0)
-    assert get_matchweek_deadline(4) == datetime(2030, 7, 17, 10, 0)
+    assert get_matchweek_deadline(1) == datetime(2030, 1, 10, 17, 0)
+    assert get_matchweek_deadline(2) == datetime(2030, 1, 17, 9, 30)
+    assert get_matchweek_deadline(3) == datetime(2030, 7, 10, 16, 0)
+    assert get_matchweek_deadline(4) == datetime(2030, 7, 17, 8, 30)
 
 
 def test_admin_can_submit_fixture_result(client):
@@ -830,8 +830,8 @@ def test_view_selections_future_week_url_does_not_reveal_earlier_picks(client, m
     class BeforeWeekOneDeadlineDateTime:
         @staticmethod
         def utcnow():
-            # Before week 1 deadline (kickoff minus 1 hour).
-            return datetime(2030, 1, 1, 10, 0)
+            # Before week 1 deadline (kickoff minus 3 hours).
+            return datetime(2030, 1, 1, 8, 0)
 
         @staticmethod
         def strptime(value, fmt):

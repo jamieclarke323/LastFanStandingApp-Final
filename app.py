@@ -478,11 +478,11 @@ def get_fixture_index() -> dict:
             ],
         }
 
-        kickoff: datetime | None = None
-        if entry["fixtures"]:
-            first_fixture = entry["fixtures"][0]
-            kickoff = parse_uk_kickoff_to_utc(first_fixture["date"])
-        kickoffs[week] = kickoff
+        kickoff_times = [
+            parsed for fixture in entry["fixtures"]
+            if (parsed := parse_uk_kickoff_to_utc(fixture["date"])) is not None
+        ]
+        kickoffs[week] = min(kickoff_times) if kickoff_times else None
 
     FIXTURE_INDEX_CACHE["source_id"] = source_id
     FIXTURE_INDEX_CACHE["matchweek_data"] = matchweek_data
@@ -506,12 +506,7 @@ def get_matchweek_deadline(matchweek: int) -> datetime | None:
     if kickoff is None:
         return None
 
-    uk_kickoff = kickoff.replace(tzinfo=timezone.utc).astimezone(UK_TIMEZONE)
-    if uk_kickoff.hour == 20 and uk_kickoff.minute == 0:
-        return kickoff.replace(hour=18, minute=0, second=0, microsecond=0)
-    if uk_kickoff.hour == 12 and uk_kickoff.minute == 30:
-        return kickoff.replace(hour=10, minute=0, second=0, microsecond=0)
-    return kickoff - timedelta(hours=1)
+    return kickoff - timedelta(hours=3)
 
 
 def get_upcoming_matchweek(now: datetime | None = None) -> int:
@@ -1034,21 +1029,23 @@ def resolve_completed_matchweeks_for_competition(competition: Competition, now: 
             for fixture in week_data["fixtures"]
         )
 
-        kickoff = get_matchweek_kickoff(week)
-        if not any_results_recorded and (kickoff is None or kickoff > current_time):
+        deadline = get_matchweek_deadline(week)
+        if not any_results_recorded and (deadline is None or deadline > current_time):
             continue
+
+        selection_count = len(selection_by_key)
+        if deadline is not None and deadline <= current_time:
+            assign_missing_picks_for_matchweek(competition, week, members, selection_by_key, used_teams_by_user)
 
         existing_outcome = outcome_by_week.get(week)
         already_resolved = (
             existing_outcome is not None
             and existing_outcome.resolved
             and member_user_ids <= resolved_user_ids_by_week.get(week, set())
+            and len(selection_by_key) == selection_count
         )
         if already_resolved:
             continue
-
-        if kickoff is not None and kickoff <= current_time:
-            assign_missing_picks_for_matchweek(competition, week, members, selection_by_key, used_teams_by_user)
 
         resolve_matchweek_for_competition(
             competition, week, members, results_lookup, selection_by_key, resolution_by_key, outcome_by_week,
@@ -1519,7 +1516,8 @@ def home():
         resolve_completed_matchweeks_for_competition_if_due(competition)
         current_week = max(competition.start_matchweek, get_upcoming_matchweek(datetime.utcnow()))
         selection = Selection.query.filter_by(competition_id=competition.id, user_id=current_user.id, matchweek=current_week).first()
-        deadline_label = get_matchweek_deadline(current_week)
+        deadline = get_matchweek_deadline(current_week)
+        deadline_label = deadline.replace(tzinfo=timezone.utc).astimezone(UK_TIMEZONE) if deadline else None
         if selection is not None:
             current_week_data = get_matchweek_data(current_week)
             fixture = next((item for item in current_week_data["fixtures"] if item["home"] == selection.team_name or item["away"] == selection.team_name), None)
@@ -2256,6 +2254,7 @@ def view_selections(competition_id: int, matchweek: int):
         players=players,
         weeks=weeks,
         deadline=deadline,
+        deadline_display=deadline.replace(tzinfo=timezone.utc).astimezone(UK_TIMEZONE) if deadline else None,
         current_week_revealed=current_week_revealed,
         summary_players=summary_players,
         summary_deadline=deadline.replace(tzinfo=timezone.utc).astimezone(UK_TIMEZONE).strftime("%d %b %Y %H:%M") if deadline else "",
