@@ -159,6 +159,54 @@ main {
   margin-bottom: 1rem;
 }
 
+.two-teamers-banner {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  margin-bottom: 1rem;
+  padding: 1.2rem 1.4rem;
+  background: #d3f25f;
+  color: #14150f;
+  border-bottom: 3px solid #14150f;
+  font-family: var(--font-strong);
+  font-weight: 700;
+}
+
+.two-teamers-label {
+  flex-shrink: 0;
+  padding: 0.6rem 0.8rem;
+  background: #14150f;
+  color: #d3f25f;
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.two-teamers-banner p {
+  flex: 1;
+  margin: 0;
+  font-size: 1.1rem;
+  line-height: 1.35;
+}
+
+.two-teamers-play {
+  flex-shrink: 0;
+  color: #14150f;
+  font-size: 1.1rem;
+  text-decoration: none;
+  border-bottom: 2px solid currentColor;
+  padding: 0.35rem 0;
+}
+
+.two-teamers-play:hover {
+  opacity: 0.7;
+}
+
+.two-teamers-play:focus-visible {
+  outline: 3px solid #14150f;
+  outline-offset: 4px;
+}
+
 h1, h2 {
   font-family: var(--font-strong);
   font-weight: 700;
@@ -1450,6 +1498,21 @@ th, td {
   .card {
     padding: 1rem;
     border-radius: 12px;
+  }
+
+  .two-teamers-banner {
+    flex-wrap: wrap;
+    gap: 0.8rem;
+    padding: 1rem;
+  }
+
+  .two-teamers-banner p {
+    flex-basis: 100%;
+    order: 1;
+  }
+
+  .two-teamers-play {
+    margin-left: auto;
   }
 
   .home-summary-grid {

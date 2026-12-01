@@ -155,6 +155,17 @@ def test_joining_new_competition_starts_with_new_lives_and_picks(setup_app, monk
     assert Selection.query.filter_by(competition_id=first.id, user_id=player.id, team_name='Alpha').count() == 1
 
 
+def test_submit_pick_page_has_two_teamers_banner(setup_app):
+    client, _, player, _, first, _ = setup_app
+    login(client, player)
+    page = client.get(f'/submit_pick/{first.id}/1')
+    assert page.status_code == 200
+    assert b"Once you&#39;ve selected" in page.data or b"Once you've selected" in page.data
+    assert b'the latest football quiz game sweeping the nation!' in page.data
+    assert b'href="https://www.twoteamers.com"' in page.data
+    assert page.data.index(b'two-teamers-banner') < page.data.index(b'fixture-nav')
+
+
 @pytest.mark.parametrize('week', [7, 38])
 def test_create_and_join_competition_starting_after_week_six(setup_app, monkeypatch, week):
     client, owner, player, _, _, _ = setup_app

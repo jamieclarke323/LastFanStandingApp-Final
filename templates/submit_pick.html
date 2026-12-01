@@ -1,5 +1,10 @@
 {% extends 'base.html' %}
 {% block content %}
+  <aside class="two-teamers-banner" aria-label="Two Teamers">
+    <span class="two-teamers-label">Two Teamers</span>
+    <p>Once you've selected, play Two Teamers: the latest football quiz game sweeping the nation!</p>
+    <a class="two-teamers-play" href="https://www.twoteamers.com">Play <span aria-hidden="true">→</span></a>
+  </aside>
   <div class="card">
     <div class="fixture-nav">
       <a class="button secondary{% if not previous_matchweek %} disabled{% endif %}" {% if previous_matchweek %}href="{{ url_for('submit_pick', competition_id=competition.id, matchweek=previous_matchweek) }}"{% endif %}>← Previous</a>
