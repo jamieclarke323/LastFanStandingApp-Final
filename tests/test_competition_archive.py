@@ -155,6 +155,34 @@ def test_joining_new_competition_starts_with_new_lives_and_picks(setup_app, monk
     assert Selection.query.filter_by(competition_id=first.id, user_id=player.id, team_name='Alpha').count() == 1
 
 
+@pytest.mark.parametrize('week', [7, 38])
+def test_create_and_join_competition_starting_after_week_six(setup_app, monkeypatch, week):
+    client, owner, player, _, _, _ = setup_app
+    monkeypatch.setattr(app_module, 'FIXTURES_BY_MATCHWEEK', [
+        {'matchweek': week, 'fixtures': [
+            {'home_team': 'Alpha', 'away_team': 'Bravo', 'date': '01/01/2030 12:00'},
+        ]},
+    ])
+    login(client, owner)
+    page = client.get('/competitions/create')
+    assert b'name="start_matchweek" min="1" value="1"' in page.data
+    response = client.post('/competitions/create', data={
+        'name': 'Later contest', 'code': 'LATER', 'start_matchweek': str(week),
+    })
+    assert response.status_code == 302
+    competition = Competition.query.filter_by(code='LATER').one()
+    assert competition.start_matchweek == week
+    login(client, player)
+    client.post('/competitions/join', data={'code': 'LATER'})
+    home = client.get('/')
+    assert b'Later contest' in home.data
+    assert f'/submit_pick/{competition.id}/{week}'.encode() in home.data
+    client.post(f'/submit_pick/{competition.id}/{week}', data={'team': 'Alpha'})
+    assert Selection.query.filter_by(
+        competition_id=competition.id, user_id=player.id, matchweek=week, team_name='Alpha',
+    ).count() == 1
+
+
 def test_archived_competitions_do_not_recalculate_or_send_notifications(setup_app, monkeypatch):
     client, owner, player, _, first, second = setup_app
     login(client, owner)
