@@ -1,0 +1,29 @@
+{% extends 'base.html' %}
+{% block content %}
+  <div class="card">
+    <h1>Past competitions</h1>
+    {% for summary in summaries %}
+      {% set competition = summary.competition %}
+      <section class="past-competition">
+        <h2>{{ competition.name }}</h2>
+        <p><strong>Winner:</strong> {{ summary.winner.name if summary.winner else 'Not available' }}</p>
+        <p>{{ summary.player_count }} players · Ended {{ competition.archived_at.strftime('%d %b %Y') }}</p>
+        {% if current_user.id == competition.admin_id %}
+          <form method="post" action="{{ url_for('update_competition_winner', competition_id=competition.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+            <label for="winner-{{ competition.id }}">Change winner</label>
+            <select id="winner-{{ competition.id }}" name="winner_id" required>
+              <option value="">Choose a winner</option>
+              {% for user in users %}
+                <option value="{{ user.id }}"{% if user.id == competition.winner_id %} selected{% endif %}>{{ user.name }}</option>
+              {% endfor %}
+            </select>
+            <button type="submit" class="button secondary">Save winner</button>
+          </form>
+        {% endif %}
+      </section>
+    {% else %}
+      <p>No competitions have been archived yet.</p>
+    {% endfor %}
+  </div>
+{% endblock %}

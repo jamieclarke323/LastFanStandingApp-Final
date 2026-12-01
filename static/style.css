@@ -1146,6 +1146,35 @@ th, td {
   background: #121726;
 }
 
+.past-competition + .past-competition {
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.admin-results-card {
+  padding-bottom: 7rem;
+}
+
+.results-save-bar {
+  position: fixed;
+  z-index: 100;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom));
+  background: #121726;
+  border-top: 1px solid var(--line);
+}
+
+.results-save-bar .button {
+  margin: 0;
+}
+
 .inline-join-form {
   margin-top: 1rem;
   padding-top: 1rem;

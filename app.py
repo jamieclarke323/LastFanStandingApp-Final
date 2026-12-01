@@ -164,6 +164,8 @@ class Competition(db.Model):
     admin_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
     start_matchweek = db.Column(db.Integer, default=1)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    archived_at = db.Column(db.DateTime, nullable=True)
+    winner_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
 
 
 class CompetitionMember(db.Model):
@@ -783,6 +785,8 @@ def ensure_schema_upgrades() -> None:
     safe to run on every start-up against a live SQLite database.
     """
     upgrades = [
+        ("competition", "archived_at", "ALTER TABLE competition ADD COLUMN archived_at DATETIME"),
+        ("competition", "winner_id", "ALTER TABLE competition ADD COLUMN winner_id INTEGER REFERENCES user(id)"),
         ("notification_log", "deadline_at", "ALTER TABLE notification_log ADD COLUMN deadline_at DATETIME"),
         ("notification_preference", "activated_at", "ALTER TABLE notification_preference ADD COLUMN activated_at DATETIME"),
     ]
@@ -829,8 +833,8 @@ def get_current_user_competition() -> Competition | None:
 
     competition = (
         Competition.query
-        .join(CompetitionMember)
-        .filter(CompetitionMember.user_id == current_user.id)
+        .join(CompetitionMember, CompetitionMember.competition_id == Competition.id)
+        .filter(CompetitionMember.user_id == current_user.id, Competition.archived_at.is_(None))
         .order_by(Competition.id.desc())
         .first()
     )
@@ -986,6 +990,8 @@ def resolve_completed_matchweeks_for_competition(competition: Competition, now: 
     selections) once up front rather than issuing a query per fixture/member/matchweek,
     and skips matchweeks that are already fully resolved for every current member.
     """
+    if competition.archived_at is not None:
+        return
     current_time = now or datetime.utcnow()
 
     members = CompetitionMember.query.filter_by(competition_id=competition.id).all()
@@ -1408,7 +1414,7 @@ def check_and_send_deadline_notifications(now: datetime | None = None) -> None:
 
     current_time = now or datetime.utcnow()
     all_matchweeks = get_fixture_index()["all_matchweeks"]
-    competitions = Competition.query.all()
+    competitions = Competition.query.filter(Competition.archived_at.is_(None)).all()
 
     for matchweek in all_matchweeks:
         deadline = get_matchweek_deadline(matchweek)
@@ -1467,7 +1473,7 @@ def check_and_send_deadline_notifications(now: datetime | None = None) -> None:
 def notify_results_confirmed(competition: Competition, matchweek: int) -> None:
     """Called once every result for `matchweek` has been recorded: tells players still in
     the competition that the following matchweek is open for selection."""
-    if not NOTIFICATIONS_ENABLED:
+    if not NOTIFICATIONS_ENABLED or competition.archived_at is not None:
         return
 
     message = build_notification_message("results_confirmed", competition, matchweek)
@@ -1843,9 +1849,90 @@ def change_password():
 @app.route("/competitions")
 @login_required
 def competitions():
-    competitions_list = Competition.query.all()
+    competitions_list = Competition.query.filter(Competition.archived_at.is_(None)).all()
     member_competitions = [comp for comp in competitions_list if CompetitionMember.query.filter_by(competition_id=comp.id, user_id=current_user.id).first()]
     return render_template("competitions.html", competitions=competitions_list, member_competitions=member_competitions)
+
+
+def competition_csrf_token() -> str:
+    if "competition_csrf" not in session:
+        session["competition_csrf"] = secrets.token_urlsafe(32)
+    return session["competition_csrf"]
+
+
+def competition_csrf_valid() -> bool:
+    return secrets.compare_digest(
+        session.get("competition_csrf", "").encode(),
+        request.form.get("csrf_token", "").encode(),
+    ) and bool(session.get("competition_csrf"))
+
+
+@app.route("/past-competitions")
+@login_required
+def past_competitions():
+    archived = Competition.query.filter(Competition.archived_at.is_not(None)).order_by(
+        Competition.archived_at.desc(), Competition.id.desc()
+    ).all()
+    users = User.query.order_by(User.name, User.id).all()
+    users_by_id = {user.id: user for user in users}
+    summaries = [
+        {
+            "competition": competition,
+            "winner": users_by_id.get(competition.winner_id),
+            "player_count": CompetitionMember.query.filter_by(competition_id=competition.id).count(),
+        }
+        for competition in archived
+    ]
+    return render_template(
+        "past_competitions.html", summaries=summaries, users=users,
+        csrf_token=competition_csrf_token(),
+    )
+
+
+@app.route("/competitions/<int:competition_id>/end", methods=["POST"])
+@login_required
+def end_competition(competition_id: int):
+    competition = Competition.query.get_or_404(competition_id)
+    if current_user.id != competition.admin_id:
+        abort(403)
+    if not competition_csrf_valid():
+        abort(400, "Invalid form token. Reload the page and try again.")
+    if competition.archived_at is not None:
+        flash("This competition has already ended.", "warning")
+        return redirect(url_for("past_competitions"))
+    winner_id = request.form.get("winner_id", type=int)
+    winner = db.session.get(User, winner_id) if winner_id is not None else None
+    if winner is None:
+        flash("Choose a registered player as the winner.", "danger")
+        return redirect(url_for("competition_detail", competition_id=competition.id))
+
+    resolve_completed_matchweeks_for_competition(competition)
+    competition.winner_id = winner.id
+    competition.archived_at = datetime.utcnow()
+    db.session.commit()
+    flash("Competition ended and moved to Past competitions.", "success")
+    return redirect(url_for("past_competitions"))
+
+
+@app.route("/competitions/<int:competition_id>/winner", methods=["POST"])
+@login_required
+def update_competition_winner(competition_id: int):
+    competition = Competition.query.get_or_404(competition_id)
+    if current_user.id != competition.admin_id:
+        abort(403)
+    if not competition_csrf_valid():
+        abort(400, "Invalid form token. Reload the page and try again.")
+    if competition.archived_at is None:
+        abort(400, "This competition has not ended.")
+    winner_id = request.form.get("winner_id", type=int)
+    winner = db.session.get(User, winner_id) if winner_id is not None else None
+    if winner is None:
+        flash("Choose a registered player as the winner.", "danger")
+    else:
+        competition.winner_id = winner.id
+        db.session.commit()
+        flash("Winner updated.", "success")
+    return redirect(url_for("past_competitions"))
 
 
 @app.route("/competitions/create", methods=["GET", "POST"])
@@ -1883,6 +1970,9 @@ def join_competition():
     if not competition:
         flash("No competition matched that code", "danger")
         return redirect(url_for("competitions"))
+    if competition.archived_at is not None:
+        flash("This competition has ended and cannot be joined.", "warning")
+        return redirect(url_for("competitions"))
 
     existing = CompetitionMember.query.filter_by(competition_id=competition.id, user_id=current_user.id).first()
     if existing:
@@ -1900,8 +1990,10 @@ def join_competition():
 @login_required
 def competition_detail(competition_id: int):
     competition = Competition.query.get_or_404(competition_id)
+    if competition.archived_at is not None:
+        return redirect(url_for("past_competitions"))
     member = CompetitionMember.query.filter_by(competition_id=competition.id, user_id=current_user.id).first()
-    if not member:
+    if not member and current_user.id != competition.admin_id:
         flash("You must join this competition first", "warning")
         return redirect(url_for("competitions"))
 
@@ -1916,8 +2008,11 @@ def competition_detail(competition_id: int):
         "competition_detail.html",
         competition=competition,
         members=members,
+        member=member,
         current_week=current_week,
         can_manage_players=current_user.id == competition.admin_id,
+        users=User.query.order_by(User.name, User.id).all() if current_user.id == competition.admin_id else [],
+        csrf_token=competition_csrf_token(),
     )
 
 
@@ -1925,6 +2020,8 @@ def competition_detail(competition_id: int):
 @login_required
 def competition_players_admin(competition_id: int):
     competition = Competition.query.get_or_404(competition_id)
+    if competition.archived_at is not None:
+        return redirect(url_for("past_competitions"))
     if current_user.id != competition.admin_id:
         flash("Only the competition owner can view this page", "danger")
         return redirect(url_for("competition_detail", competition_id=competition.id))
@@ -1952,6 +2049,8 @@ def competition_players_admin(competition_id: int):
 @login_required
 def toggle_competition_payment(competition_id: int, user_id: int):
     competition = Competition.query.get_or_404(competition_id)
+    if competition.archived_at is not None:
+        abort(403)
     if current_user.id != competition.admin_id:
         flash("Only the competition owner can update payment status", "danger")
         return redirect(url_for("competition_detail", competition_id=competition.id))
@@ -1977,6 +2076,8 @@ def toggle_competition_payment(competition_id: int, user_id: int):
 @login_required
 def remove_competition_player(competition_id: int, user_id: int):
     competition = Competition.query.get_or_404(competition_id)
+    if competition.archived_at is not None:
+        abort(403)
     if current_user.id != competition.admin_id:
         flash("Only the competition owner can remove players", "danger")
         return redirect(url_for("competition_detail", competition_id=competition.id))
@@ -2005,6 +2106,8 @@ def remove_competition_player(competition_id: int, user_id: int):
 @login_required
 def view_selections(competition_id: int, matchweek: int):
     competition = Competition.query.get_or_404(competition_id)
+    if competition.archived_at is not None:
+        return redirect(url_for("past_competitions"))
     member = CompetitionMember.query.filter_by(competition_id=competition.id, user_id=current_user.id).first()
     if not member:
         flash("You must join this competition first", "warning")
@@ -2137,6 +2240,10 @@ def view_selections(competition_id: int, matchweek: int):
 @login_required
 def submit_pick(competition_id: int, matchweek: int):
     competition = Competition.query.get_or_404(competition_id)
+    if competition.archived_at is not None:
+        if request.method == "POST":
+            abort(403)
+        return redirect(url_for("past_competitions"))
     member = CompetitionMember.query.filter_by(competition_id=competition.id, user_id=current_user.id).first()
     if not member:
         flash("You must join this competition first", "warning")
@@ -2280,43 +2387,90 @@ def admin_results():
         return redirect(url_for("home"))
 
     if request.method == "POST":
-        matchweek = int(request.form.get("matchweek", "1"))
-        home_team = request.form.get("home_team", "").strip()
-        away_team = request.form.get("away_team", "").strip()
-        result = request.form.get("result", "").strip()
-
-        if result:
-            existing = FixtureResult.query.filter_by(matchweek=matchweek, home_team=home_team, away_team=away_team).first()
-            if existing is None:
-                existing = FixtureResult(matchweek=matchweek, home_team=home_team, away_team=away_team)
-                db.session.add(existing)
-            existing.result = result
+        if "changes" in request.form:
+            if not competition_csrf_valid():
+                abort(400, "Invalid form token. Reload the page and try again.")
+            try:
+                changes = json.loads(request.form["changes"])
+            except (ValueError, TypeError):
+                abort(400, "Invalid results. Reload the page and try again.")
+            valid_fixtures = {
+                (entry["matchweek"], fixture["home_team"], fixture["away_team"])
+                for entry in FIXTURES_BY_MATCHWEEK for fixture in entry["fixtures"]
+            }
+            if not isinstance(changes, list):
+                abort(400, "Invalid results. Reload the page and try again.")
+            parsed_changes = []
+            seen = set()
+            for change in changes:
+                if not isinstance(change, dict):
+                    abort(400, "Invalid results. Reload the page and try again.")
+                week, home, away, result = (
+                    change.get("matchweek"), change.get("home_team"),
+                    change.get("away_team"), change.get("result"),
+                )
+                if (type(week) is not int or not isinstance(home, str)
+                        or not isinstance(away, str) or not isinstance(result, str)):
+                    abort(400, "Invalid results. Reload the page and try again.")
+                key = (week, home, away)
+                if key not in valid_fixtures or key in seen or result not in ("", "home_win", "draw", "away_win"):
+                    abort(400, "Invalid results. Reload the page and try again.")
+                seen.add(key)
+                parsed_changes.append((week, home, away, result))
+            if not parsed_changes:
+                flash("No result changes to save.", "warning")
+                return redirect(url_for("admin_results"))
         else:
-            FixtureResult.query.filter_by(matchweek=matchweek, home_team=home_team, away_team=away_team).delete()
+            # Retain compatibility with existing single-result submissions.
+            matchweek = request.form.get("matchweek", type=int)
+            home_team = request.form.get("home_team", "").strip()
+            away_team = request.form.get("away_team", "").strip()
+            result = request.form.get("result", "").strip()
+            if matchweek is None or not home_team or not away_team or result not in ("", "home_win", "draw", "away_win"):
+                abort(400, "Invalid fixture result.")
+            parsed_changes = [(matchweek, home_team, away_team, result)]
 
-        # Any result edit can change outcomes for that matchweek, so force a re-resolve.
-        MatchweekOutcome.query.filter_by(matchweek=matchweek).update({"resolved": False})
+        affected_weeks = set()
+        for matchweek, home_team, away_team, result in parsed_changes:
+            existing = FixtureResult.query.filter_by(
+                matchweek=matchweek, home_team=home_team, away_team=away_team
+            ).first()
+            if result:
+                if existing is None:
+                    existing = FixtureResult(matchweek=matchweek, home_team=home_team, away_team=away_team)
+                    db.session.add(existing)
+                existing.result = result
+            elif existing is not None:
+                db.session.delete(existing)
+            affected_weeks.add(matchweek)
 
-        # Make sure recalculation sees the newly saved fixture result in this same request.
+        active_ids = db.session.query(Competition.id).filter(Competition.archived_at.is_(None))
+        MatchweekOutcome.query.filter(
+            MatchweekOutcome.matchweek.in_(affected_weeks),
+            MatchweekOutcome.competition_id.in_(active_ids),
+        ).update({"resolved": False}, synchronize_session=False)
+
         db.session.flush()
 
-        # Recalculate affected competitions immediately so lives update as soon as results are saved.
         affected_competitions = Competition.query.filter(
-            Competition.start_matchweek <= matchweek,
+            Competition.archived_at.is_(None),
+            Competition.start_matchweek <= max(affected_weeks),
         ).all()
         for affected_competition in affected_competitions:
             resolve_completed_matchweeks_for_competition(affected_competition)
-            outcome = MatchweekOutcome.query.filter_by(
-                competition_id=affected_competition.id,
-                matchweek=matchweek,
-            ).first()
-            if outcome is not None and outcome.resolved:
-                notify_results_confirmed(affected_competition, matchweek)
+            for matchweek in sorted(affected_weeks):
+                if matchweek < affected_competition.start_matchweek:
+                    continue
+                outcome = MatchweekOutcome.query.filter_by(
+                    competition_id=affected_competition.id, matchweek=matchweek,
+                ).first()
+                if outcome is not None and outcome.resolved:
+                    notify_results_confirmed(affected_competition, matchweek)
 
         db.session.commit()
         invalidate_fixture_rows_cache()
 
-        flash("Fixture result saved", "success")
+        flash("Fixture result saved" if "changes" not in request.form else "Fixture results saved", "success")
         return redirect(url_for("admin_results"))
 
     fixtures_by_week = []
@@ -2335,7 +2489,7 @@ def admin_results():
             })
         fixtures_by_week.append({"matchweek": entry["matchweek"], "fixtures": current_entries})
 
-    return render_template("admin_results.html", fixtures_by_week=fixtures_by_week)
+    return render_template("admin_results.html", fixtures_by_week=fixtures_by_week, csrf_token=competition_csrf_token())
 
 
 @app.route("/admin/fixtures", methods=["GET", "POST"])

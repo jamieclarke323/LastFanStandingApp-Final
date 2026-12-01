@@ -1,57 +1,88 @@
 {% extends 'base.html' %}
 {% block content %}
-  <div class="card">
+  <div class="card admin-results-card">
     <h1>Admin fixture results</h1>
-    {% for week in fixtures_by_week %}
-      <h2>Matchweek {{ week.matchweek }}</h2>
-      {% for fixture in week.fixtures %}
-        <div class="fixture-result-row" id="fixture-row-{{ week.matchweek }}-{{ loop.index }}" data-has-result="{{ 'true' if fixture.result else 'false' }}">
-          <div class="result-buttons">
-            <form method="post" class="inline-form">
-              <input type="hidden" name="matchweek" value="{{ week.matchweek }}" />
-              <input type="hidden" name="home_team" value="{{ fixture.home_team }}" />
-              <input type="hidden" name="away_team" value="{{ fixture.away_team }}" />
-              <input type="hidden" name="result" value="home_win" />
-              <button type="submit" class="result-button{% if fixture.result == 'home_win' %} selected{% endif %}" data-result="home">{{ fixture.home_team }}</button>
-            </form>
-            <form method="post" class="inline-form">
-              <input type="hidden" name="matchweek" value="{{ week.matchweek }}" />
-              <input type="hidden" name="home_team" value="{{ fixture.home_team }}" />
-              <input type="hidden" name="away_team" value="{{ fixture.away_team }}" />
-              <input type="hidden" name="result" value="draw" />
-              <button type="submit" class="result-button{% if fixture.result == 'draw' %} selected{% endif %}" data-result="draw">Draw</button>
-            </form>
-            <form method="post" class="inline-form">
-              <input type="hidden" name="matchweek" value="{{ week.matchweek }}" />
-              <input type="hidden" name="home_team" value="{{ fixture.home_team }}" />
-              <input type="hidden" name="away_team" value="{{ fixture.away_team }}" />
-              <input type="hidden" name="result" value="away_win" />
-              <button type="submit" class="result-button{% if fixture.result == 'away_win' %} selected{% endif %}" data-result="away">{{ fixture.away_team }}</button>
-            </form>
-            <form method="post" class="inline-form">
-              <input type="hidden" name="matchweek" value="{{ week.matchweek }}" />
-              <input type="hidden" name="home_team" value="{{ fixture.home_team }}" />
-              <input type="hidden" name="away_team" value="{{ fixture.away_team }}" />
-              <input type="hidden" name="result" value="" />
-              <button type="submit" class="result-button secondary">Reset</button>
-            </form>
+    <p>Select the results, then save them together using the button at the bottom of the screen.</p>
+    <noscript><p>JavaScript is required to select and save fixture results.</p></noscript>
+    <form method="post" id="results-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <input type="hidden" name="changes" id="results-changes" value="[]" />
+      {% for week in fixtures_by_week %}
+        <h2>Matchweek {{ week.matchweek }}</h2>
+        {% for fixture in week.fixtures %}
+          <div class="fixture-result-row" data-has-result="{{ 'true' if fixture.result else 'false' }}"
+               data-week="{{ week.matchweek }}" data-home="{{ fixture.home_team }}" data-away="{{ fixture.away_team }}"
+               data-original="{{ fixture.result or '' }}" data-value="{{ fixture.result or '' }}">
+            <div class="result-buttons">
+              <button type="button" class="result-button{% if fixture.result == 'home_win' %} selected{% endif %}" data-result="home" data-value="home_win" aria-pressed="{{ 'true' if fixture.result == 'home_win' else 'false' }}">{{ fixture.home_team }}</button>
+              <button type="button" class="result-button{% if fixture.result == 'draw' %} selected{% endif %}" data-result="draw" data-value="draw" aria-pressed="{{ 'true' if fixture.result == 'draw' else 'false' }}">Draw</button>
+              <button type="button" class="result-button{% if fixture.result == 'away_win' %} selected{% endif %}" data-result="away" data-value="away_win" aria-pressed="{{ 'true' if fixture.result == 'away_win' else 'false' }}">{{ fixture.away_team }}</button>
+              <button type="button" class="result-button secondary" data-value="">Reset</button>
+            </div>
           </div>
-        </div>
+        {% endfor %}
       {% endfor %}
-    {% endfor %}
+      <div class="results-save-bar">
+        <span id="results-save-status" aria-live="polite">No unsaved changes</span>
+        <button type="submit" class="button" id="save-results" disabled>Save results</button>
+      </div>
+    </form>
   </div>
 
   <script>
-    document.addEventListener('DOMContentLoaded', function () {
+    (function () {
+      const form = document.getElementById('results-form');
+      const rows = Array.from(document.querySelectorAll('.fixture-result-row'));
+      const changesInput = document.getElementById('results-changes');
+      const saveButton = document.getElementById('save-results');
+      const status = document.getElementById('results-save-status');
+      let dirty = false;
+
+      function updateChanges() {
+        const changes = rows.filter(function (row) {
+          return row.dataset.value !== row.dataset.original;
+        }).map(function (row) {
+          return {
+            matchweek: Number(row.dataset.week),
+            home_team: row.dataset.home,
+            away_team: row.dataset.away,
+            result: row.dataset.value,
+          };
+        });
+        changesInput.value = JSON.stringify(changes);
+        dirty = changes.length > 0;
+        saveButton.disabled = !dirty;
+        status.textContent = dirty ? changes.length + ' unsaved result(s)' : 'No unsaved changes';
+      }
+
+      rows.forEach(function (row) {
+        row.querySelectorAll('button[data-value]').forEach(function (button) {
+          button.addEventListener('click', function () {
+            row.dataset.value = button.dataset.value;
+            row.querySelectorAll('button[data-result]').forEach(function (choice) {
+              const selected = choice.dataset.value === row.dataset.value;
+              choice.classList.toggle('selected', selected);
+              choice.setAttribute('aria-pressed', String(selected));
+            });
+            updateChanges();
+          });
+        });
+      });
+
+      form.addEventListener('submit', function () { dirty = false; });
+      window.addEventListener('beforeunload', function (event) {
+        if (dirty) {
+          event.preventDefault();
+          event.returnValue = '';
+        }
+      });
+
       const firstMissingResult = document.querySelector('.fixture-result-row[data-has-result="false"]');
       if (firstMissingResult) {
         firstMissingResult.scrollIntoView({ behavior: 'smooth', block: 'center' });
         firstMissingResult.classList.add('needs-result-highlight');
-        setTimeout(function () {
-          firstMissingResult.classList.remove('needs-result-highlight');
-        }, 2500);
+        setTimeout(function () { firstMissingResult.classList.remove('needs-result-highlight'); }, 2500);
       }
-    });
+    })();
   </script>
 {% endblock %}
-

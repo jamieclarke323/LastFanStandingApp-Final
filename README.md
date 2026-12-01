@@ -12,6 +12,25 @@ A Flask-based MVP for a Last Man Standing style football prediction game.
 - Fixtures, league table, and view-selections screens
 - Basic elimination logic using three lives per competition
 
+## Ending a competition and recording results
+
+- The competition creator can open it from **Competitions**, choose any registered
+  player as the winner, and end it. Ending archives only that competition; other
+  active memberships remain unchanged. Players with no other active competition
+  see the join form on the home page.
+- When creating the next competition, choose its intended starting matchweek.
+  The existing late-join rule still assigns missing picks for weeks that have
+  already started and can deduct lives based on their results.
+- **Past competitions** lists archived competitions and their winners. The
+  competition creator can correct a winner there. Memberships and picks are
+  retained as history; an archived competition cannot be joined or played, and
+  does not send new notifications or have its lives recalculated.
+- On the admin results page, select or reset multiple fixtures, then use the
+  fixed **Save results** button. Changes do not take effect until saved.
+- Existing SQLite databases are upgraded automatically at startup with
+  `competition.archived_at` and `competition.winner_id`. Back up the database
+  before deployment and reload the web app. Existing competitions remain active.
+
 ## Run locally
 1. Install dependencies:
    ```bash
