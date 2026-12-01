@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import datetime
 
 import pytest
@@ -6,7 +7,7 @@ from flask import g
 
 import app as app_module
 from app import (
-    Competition, CompetitionMember, FixtureResult, MatchweekOutcome,
+    Competition, CompetitionMember, FixtureResult, MatchweekOutcome, MemberMatchweekResolution,
     Selection, User, app, db,
 )
 
@@ -164,6 +165,83 @@ def test_submit_pick_page_has_two_teamers_banner(setup_app):
     assert b'the latest football quiz game sweeping the nation!' in page.data
     assert b'href="https://www.twoteamers.com"' in page.data
     assert page.data.index(b'two-teamers-banner') < page.data.index(b'fixture-nav')
+
+
+def summary_data(response):
+    match = re.search(rb'<script type="application/json" id="picks-summary-data">(.*?)</script>', response.data, re.S)
+    assert match is not None
+    return json.loads(match.group(1))
+
+
+def test_picks_summary_uses_week_lives_fixtures_and_previous_five(setup_app, monkeypatch):
+    client, _, player, outsider, first, _ = setup_app
+    monkeypatch.setattr(app_module, 'resolve_completed_matchweeks_for_competition_if_due', lambda competition: None)
+    teams = ['Arsenal', 'Chelsea', 'Everton', 'Fulham', 'Liverpool', 'Newcastle']
+    fixture_weeks = [
+        {'matchweek': week, 'fixtures': [
+            {'home_team': teams[week - 1], 'away_team': 'Coventry', 'date': '01/01/2020 12:00'},
+        ]} for week in range(1, 7)
+    ]
+    fixture_weeks.append({'matchweek': 7, 'fixtures': [
+        {'home_team': 'Fulham', 'away_team': 'Brentford', 'date': '02/01/2020 12:00'},
+        {'home_team': 'Ipswich', 'away_team': 'Newcastle', 'date': '02/01/2020 15:00'},
+    ]})
+    monkeypatch.setattr(app_module, 'FIXTURES_BY_MATCHWEEK', fixture_weeks)
+    Selection.query.filter_by(competition_id=first.id).delete()
+    for week, team in enumerate(teams, 1):
+        db.session.add(Selection(competition_id=first.id, user_id=player.id, matchweek=week, team_name=team))
+    db.session.add_all([
+        Selection(competition_id=first.id, user_id=player.id, matchweek=7, team_name='Fulham'),
+        CompetitionMember(competition_id=first.id, user_id=outsider.id, lives=0, active=False),
+        Selection(competition_id=first.id, user_id=outsider.id, matchweek=7, team_name='Newcastle'),
+        MemberMatchweekResolution(competition_id=first.id, user_id=player.id, matchweek=1, lost_life=True),
+        MemberMatchweekResolution(competition_id=first.id, user_id=player.id, matchweek=8, lost_life=True),
+        MemberMatchweekResolution(competition_id=first.id, user_id=player.id, matchweek=9, lost_life=True),
+        MemberMatchweekResolution(competition_id=first.id, user_id=outsider.id, matchweek=1, lost_life=True),
+        MemberMatchweekResolution(competition_id=first.id, user_id=outsider.id, matchweek=2, lost_life=True),
+        MemberMatchweekResolution(competition_id=first.id, user_id=outsider.id, matchweek=3, lost_life=True),
+    ])
+    db.session.commit()
+    login(client, player)
+    summary = summary_data(client.get(f'/view_selections/{first.id}/7'))
+    assert [item['name'] for item in summary['players']] == ['Player']
+    item = summary['players'][0]
+    assert item['lives'] == 2
+    assert item['current_pick']['team_name'] == 'Fulham'
+    assert item['fixture'] == 'Brentford (H)'
+    assert [pick['team_name'] for pick in item['previous_picks']] == teams[1:]
+    assert all(pick['badge_url'] for pick in item['previous_picks'])
+
+    MemberMatchweekResolution.query.filter_by(competition_id=first.id, user_id=outsider.id, matchweek=3).one().lost_life = False
+    db.session.commit()
+    summary = summary_data(client.get(f'/view_selections/{first.id}/7'))
+    item = next(item for item in summary['players'] if item['name'] == 'Outsider')
+    assert item['fixture'] == 'Ipswich (A)'
+    assert item['current_pick']['badge_url'].endswith('/newcastle.png')
+
+
+def test_summary_not_available_before_deadline_and_no_pick_is_explicit(setup_app, monkeypatch):
+    client, _, player, _, first, _ = setup_app
+    monkeypatch.setattr(app_module, 'FIXTURES_BY_MATCHWEEK', [
+        {'matchweek': 1, 'fixtures': [
+            {'home_team': 'Arsenal', 'away_team': 'Coventry', 'date': '01/01/2030 12:00'},
+        ]},
+    ])
+    login(client, player)
+    page = client.get(f'/view_selections/{first.id}/1')
+    assert b'picks-summary-data' not in page.data
+    assert b'Save picks images' not in page.data
+
+    monkeypatch.setattr(app_module, 'FIXTURES_BY_MATCHWEEK', [
+        {'matchweek': 1, 'fixtures': [
+            {'home_team': 'Arsenal', 'away_team': 'Coventry', 'date': '01/01/2020 12:00'},
+        ]},
+    ])
+    monkeypatch.setattr(app_module, 'resolve_completed_matchweeks_for_competition_if_due', lambda competition: None)
+    Selection.query.filter_by(competition_id=first.id, user_id=player.id).delete()
+    db.session.commit()
+    summary = summary_data(client.get(f'/view_selections/{first.id}/1'))
+    assert summary['players'][0]['current_pick'] is None
 
 
 @pytest.mark.parametrize('week', [7, 38])

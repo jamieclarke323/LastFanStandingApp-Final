@@ -1278,6 +1278,11 @@ th, td {
   overflow-x: auto;
 }
 
+.picks-summary-download {
+  display: inline-block;
+  margin: 0 0.5rem 0.75rem 0;
+}
+
 .selection-leaderboard-table {
   width: max-content;
   min-width: 100%;

@@ -2203,25 +2203,50 @@ def view_selections(competition_id: int, matchweek: int):
     # Eliminated players (zero lives) sink to the bottom, alphabetical within each group.
     players.sort(key=lambda item: (item["eliminated"], item["name"].lower()))
 
-    download_players = []
-    for player in players:
-        current_pick = player["picks"][-1] if player["picks"] else None
-        team_name = None
-        badge_url = None
-        outcome = None
-        if current_pick and current_pick.get("display") == "team" and current_pick.get("team_name"):
-            team_name = current_pick["team_name"]
-            outcome = current_pick.get("outcome")
-            if current_pick.get("team_badge_filename"):
-                badge_url = url_for("files_asset", filename=current_pick["team_badge_filename"])
-        download_players.append({
-            "name": player["name"],
-            "lives": player["lives"],
-            "eliminated": player["eliminated"],
-            "team_name": team_name,
-            "badge_url": badge_url,
-            "outcome": outcome,
-        })
+    summary_players = []
+    if current_week_revealed:
+        losses = dict(
+            db.session.query(MemberMatchweekResolution.user_id, func.count(MemberMatchweekResolution.id))
+            .filter(
+                MemberMatchweekResolution.competition_id == competition.id,
+                MemberMatchweekResolution.matchweek <= matchweek,
+                MemberMatchweekResolution.lost_life.is_(True),
+            )
+            .group_by(MemberMatchweekResolution.user_id)
+            .all()
+        )
+        current_fixtures = {}
+        for fixture in week_data["fixtures"]:
+            current_fixtures[fixture["home"]] = f"{fixture['away']} (H)"
+            current_fixtures[fixture["away"]] = f"{fixture['home']} (A)"
+
+        def badge_data(team_name):
+            filename = get_team_badge_filename(team_name)
+            return {
+                "team_name": team_name,
+                "badge_url": url_for("files_asset", filename=filename) if filename else None,
+            }
+
+        for membership in memberships:
+            user = users_by_id.get(membership.user_id)
+            lives = max(0, 3 - losses.get(membership.user_id, 0))
+            if user is None or lives == 0:
+                continue
+            current_pick = selection_map.get((membership.user_id, matchweek))
+            previous_picks = [
+                selection_map[(membership.user_id, week)]
+                for week in weeks
+                if week < matchweek and week_revealed_map.get(week, False)
+                and (membership.user_id, week) in selection_map
+            ][-5:]
+            summary_players.append({
+                "name": user.name,
+                "lives": lives,
+                "current_pick": badge_data(current_pick.team_name) if current_pick else None,
+                "fixture": current_fixtures.get(current_pick.team_name) if current_pick else None,
+                "previous_picks": [badge_data(pick.team_name) for pick in previous_picks],
+            })
+        summary_players.sort(key=lambda player: player["name"].lower())
 
     return render_template(
         "view_selections.html",
@@ -2232,7 +2257,8 @@ def view_selections(competition_id: int, matchweek: int):
         weeks=weeks,
         deadline=deadline,
         current_week_revealed=current_week_revealed,
-        download_players=download_players,
+        summary_players=summary_players,
+        summary_deadline=deadline.replace(tzinfo=timezone.utc).astimezone(UK_TIMEZONE).strftime("%d %b %Y %H:%M") if deadline else "",
     )
 
 

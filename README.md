@@ -27,6 +27,11 @@ A Flask-based MVP for a Last Man Standing style football prediction game.
   does not send new notifications or have its lives recalculated.
 - On the admin results page, select or reset multiple fixtures, then use the
   fixed **Save results** button. Changes do not take effect until saved.
+- After a matchweek deadline, **Save picks images** prepares one PNG for every
+  16 players with lives remaining in that matchweek. The phone's share sheet
+  offers the option to save the images to Photos; where file sharing is not
+  supported, individual download links are provided instead. Past-week lives
+  reflect the latest recorded results and corrections through that week.
 - Existing SQLite databases are upgraded automatically at startup with
   `competition.archived_at` and `competition.winner_id`. Back up the database
   before deployment and reload the web app. Existing competitions remain active.
