@@ -100,7 +100,7 @@ def test_email_recovery_complete_and_single_use(recovery):
         assert user.check_password(NEW)
         assert not user.check_password(OLD)
         assert PasswordResetToken.query.one().used_at is not None
-    assert open_link(client, url).status_code == 400
+    assert open_link(client, url).status_code == 200
     assert client.post("/login", data={"email": "MIXEDCASE@example.com", "password": NEW}).status_code == 302
 
 
@@ -133,18 +133,18 @@ def test_invalid_email_input(recovery, email):
 
 def test_invalid_expired_and_changed_password_links(recovery):
     client, messages = recovery
-    assert open_link(client, "/reset_password?token=" + "a" * 43).status_code == 400
+    assert b"Reset link unavailable" in open_link(client, "/reset_password?token=" + "a" * 43).data
     request_link(client)
     with app.app_context():
         PasswordResetToken.query.one().expires_at = app_module.recovery_now() - timedelta(seconds=1)
         db.session.commit()
-    assert open_link(client, messages[-1][1]).status_code == 400
+    assert b"Reset link unavailable" in open_link(client, messages[-1][1]).data
     request_link(client)
     with app.app_context():
         user = User.query.filter_by(phone="07000000555").one()
         user.set_password("another changed password")
         db.session.commit()
-    assert open_link(client, messages[-1][1]).status_code == 400
+    assert b"Reset link unavailable" in open_link(client, messages[-1][1]).data
 
 
 @pytest.mark.parametrize("password,confirmation,message", [
@@ -183,7 +183,7 @@ def test_link_expiring_after_form_open_cannot_reset(recovery):
     with app.app_context():
         PasswordResetToken.query.one().expires_at = app_module.recovery_now() - timedelta(seconds=1)
         db.session.commit()
-    assert client.post("/reset_password", data=data).status_code == 400
+    assert client.post("/reset_password", data=data).status_code == 200
     unchanged()
 
 
@@ -221,7 +221,7 @@ def test_smtp_failure_is_generic_and_does_not_log_link(recovery, monkeypatch, ca
     assert "Password recovery delivery failed" in caplog.text
     assert "secret test failure" not in caplog.text
     assert messages[0][1] not in caplog.text
-    assert open_link(client, messages[0][1]).status_code == 400
+    assert open_link(client, messages[0][1]).status_code == 200
     unchanged()
 
 
@@ -235,7 +235,7 @@ def test_reset_invalidates_other_links_sessions_and_remember_cookies(recovery):
     request_link(client)
     open_link(client, messages[0][1])
     assert client.post("/reset_password", data=reset_form(client)).status_code == 302
-    assert open_link(client, messages[1][1]).status_code == 400
+    assert open_link(client, messages[1][1]).status_code == 200
     assert other.get("/change_password").status_code == 302
     cookie_only = app.test_client()
     cookie_only.set_cookie("remember_token", remembered)
@@ -251,7 +251,7 @@ def test_two_browsers_cannot_reuse_token(recovery):
     first_data = reset_form(client)
     second_data = reset_form(other, "second attacker password", "second attacker password")
     assert client.post("/reset_password", data=first_data).status_code == 302
-    assert other.post("/reset_password", data=second_data).status_code == 400
+    assert other.post("/reset_password", data=second_data).status_code == 200
 
 
 def test_link_uses_configured_origin_not_host_header(recovery):

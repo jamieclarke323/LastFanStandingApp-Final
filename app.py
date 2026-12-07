@@ -1758,7 +1758,8 @@ def reset_password():
     reset, user = pending_password_reset()
     if reset is None:
         session.pop("password_reset_hash", None)
-        return render_template("reset_password.html", valid_link=False), 400
+        # 200, not 400: the host replaces 4xx bodies with plain text, which phones download.
+        return render_template("reset_password.html", valid_link=False)
     if request.method == "POST":
         if not recovery_csrf_valid():
             flash("This form has expired. Please try again.", "warning")
@@ -1771,7 +1772,7 @@ def reset_password():
         reset, user = pending_password_reset()
         if reset is None:
             session.pop("password_reset_hash", None)
-            return render_template("reset_password.html", valid_link=False), 400
+            return render_template("reset_password.html", valid_link=False)
         new_password = request.form.get("new_password", "")
         confirm_password = request.form.get("confirm_password", "")
         if not 12 <= len(new_password) <= 128:
@@ -1796,7 +1797,7 @@ def reset_password():
             if claimed != 1 or changed != 1:
                 db.session.rollback()
                 session.pop("password_reset_hash", None)
-                return render_template("reset_password.html", valid_link=False), 400
+                return render_template("reset_password.html", valid_link=False)
             db.session.commit()
             logout_user()
             session.pop("password_reset_hash", None)
