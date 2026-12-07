@@ -1,5 +1,6 @@
 """TLS-only SMTP delivery. Secrets are supplied through environment configuration."""
 
+import html
 import smtplib
 import ssl
 from email.message import EmailMessage
@@ -35,6 +36,19 @@ def send_password_reset_email(config, recipient, reset_url):
         "This link expires in 30 minutes and can be used only once.\n"
         "If you did not request this, ignore this email. Your password has not changed.\n"
         "Do not forward this email or share the link.\n"
+    )
+    safe_url = html.escape(reset_url, quote=True)
+    # An HTML part gives mobile mail apps a real tappable link to open in the browser.
+    message.add_alternative(
+        "<html><body>"
+        "<p>We received a request to reset your Last Fan Standing password.</p>"
+        f'<p><a href="{safe_url}">Choose a new password</a></p>'
+        f"<p>Or copy this address into your browser:<br>{safe_url}</p>"
+        "<p>This link expires in 30 minutes and can be used only once.<br>"
+        "If you did not request this, ignore this email. Your password has not changed.<br>"
+        "Do not forward this email or share the link.</p>"
+        "</body></html>",
+        subtype="html",
     )
     implicit_tls = config.get("SMTP_SSL", False)
     smtp_class = smtplib.SMTP_SSL if implicit_tls else smtplib.SMTP

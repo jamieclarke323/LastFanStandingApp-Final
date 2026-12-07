@@ -311,8 +311,10 @@ def test_smtp_delivery_uses_tls(recovery, monkeypatch, implicit_tls):
             events.append("login")
         def send_message(self, message):
             assert message["To"] == "recipient@example.com"
-            assert "expires in 30 minutes" in message.get_content()
-            assert "https://lfs.example.com/reset_password?token=test" in message.get_content()
+            text = message.get_body(("plain",)).get_content()
+            assert "expires in 30 minutes" in text
+            assert "https://lfs.example.com/reset_password?token=test" in text
+            assert 'href="https://lfs.example.com/reset_password?token=test"' in message.get_body(("html",)).get_content()
             events.append("sent")
             return {}
     monkeypatch.setattr(recovery_email.smtplib, "SMTP_SSL" if implicit_tls else "SMTP", FakeSMTP)
