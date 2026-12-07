@@ -1755,8 +1755,6 @@ def reset_password():
     if request.method == "GET" and "token" in request.args:
         token = request.args.get("token", "")
         session["password_reset_hash"] = hashlib.sha256(token.encode()).hexdigest() if len(token) == 43 else "invalid"
-        # Exchange the link for a session-bound form and remove the token from the URL.
-        return redirect(url_for("reset_password"))
     reset, user = pending_password_reset()
     if reset is None:
         session.pop("password_reset_hash", None)
