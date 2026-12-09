@@ -50,6 +50,23 @@ def send_password_reset_email(config, recipient, reset_url):
         "</body></html>",
         subtype="html",
     )
+    _send_email(config, message)
+
+
+def send_login_code_email(config, recipient, code):
+    message = EmailMessage()
+    message["Subject"] = "Your Last Fan Standing sign-in code"
+    message["From"] = config["SMTP_FROM"]
+    message["To"] = recipient
+    message.set_content(
+        f"Your Last Fan Standing sign-in code is: {code}\n\n"
+        "This code expires in 10 minutes and can be used only once.\n"
+        "If you did not request this code, ignore this email. Do not share the code.\n"
+    )
+    _send_email(config, message)
+
+
+def _send_email(config, message):
     implicit_tls = config.get("SMTP_SSL", False)
     smtp_class = smtplib.SMTP_SSL if implicit_tls else smtplib.SMTP
     kwargs = {"timeout": 15}

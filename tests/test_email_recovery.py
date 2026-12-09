@@ -8,7 +8,7 @@ import pytest
 
 import app as app_module
 import recovery_email
-from app import PasswordResetToken, User, app, db
+from app import LoginCode, PasswordResetToken, User, app, db
 
 
 OLD = "original password 123"
@@ -67,6 +67,121 @@ def reset_form(client, password=NEW, confirmation=NEW):
 def unchanged():
     with app.app_context():
         assert User.query.filter_by(phone="07000000555").one().check_password(OLD)
+
+
+def request_login_code(client, email="mixedcase@example.com"):
+    client.get("/login/code")
+    with client.session_transaction() as session:
+        csrf = session["recovery_csrf"]
+    response = client.post("/login/code", data={"action": "request", "email": email, "csrf_token": csrf})
+    return response, csrf
+
+
+def verify_login_code(client, csrf, code):
+    return client.post("/login/code", data={"action": "verify", "code": code, "csrf_token": csrf})
+
+
+def test_email_code_sign_in(recovery, monkeypatch):
+    client, unused_messages = recovery
+    codes = []
+    monkeypatch.setattr(app_module, "send_login_code_email", lambda config, recipient, code: codes.append((recipient, code)))
+    assert b"Sign in with an email code" in client.get("/login").data
+    response, csrf = request_login_code(client)
+    assert response.status_code == 200
+    assert len(codes) == 1
+    assert re.fullmatch(r"[0-9]{6}", codes[0][1])
+    with app.app_context():
+        challenge = LoginCode.query.one()
+        assert 599 < (challenge.expires_at - app_module.recovery_now()).total_seconds() <= 600
+        assert challenge.code_hash != codes[0][1]
+    copied_session = client.get_cookie("session").value
+    response = verify_login_code(client, csrf, codes[0][1])
+    assert response.status_code == 302
+    assert client.get_cookie("remember_token") is not None
+    assert client.get("/change_password").status_code == 200
+    client.get("/logout")
+    assert verify_login_code(client, csrf, codes[0][1]).status_code == 400
+    other = app.test_client()
+    other.set_cookie("session", copied_session)
+    assert verify_login_code(other, csrf, codes[0][1]).status_code == 400
+
+
+def test_email_code_rejects_expired_and_password_changed(recovery, monkeypatch):
+    client, unused_messages = recovery
+    codes = []
+    monkeypatch.setattr(app_module, "send_login_code_email", lambda config, recipient, code: codes.append(code))
+    unused_response, csrf = request_login_code(client)
+    with app.app_context():
+        LoginCode.query.one().expires_at = app_module.recovery_now() - timedelta(seconds=1)
+        db.session.commit()
+    assert verify_login_code(client, csrf, codes[-1]).status_code == 400
+    request_login_code(client)
+    with app.app_context():
+        User.query.one().set_password("a changed password")
+        db.session.commit()
+    assert verify_login_code(client, csrf, codes[-1]).status_code == 400
+
+
+def test_email_code_attempt_limit_and_csrf(recovery, monkeypatch):
+    client, unused_messages = recovery
+    codes = []
+    monkeypatch.setattr(app_module, "send_login_code_email", lambda config, recipient, code: codes.append(code))
+    unused_response, csrf = request_login_code(client)
+    assert verify_login_code(client, "invalid", codes[0]).status_code == 400
+    wrong_code = "000000" if codes[0] != "000000" else "000001"
+    for unused_attempt in range(5):
+        assert verify_login_code(client, csrf, wrong_code).status_code == 400
+    assert verify_login_code(client, csrf, codes[0]).status_code == 400
+    with app.app_context():
+        assert LoginCode.query.one().attempts == 5
+
+
+def test_email_code_unknown_and_failed_delivery_are_generic(recovery, monkeypatch):
+    client, unused_messages = recovery
+    def fail(config, recipient, code):
+        raise smtplib.SMTPException("private error " + code)
+    monkeypatch.setattr(app_module, "send_login_code_email", fail)
+    unknown, csrf = request_login_code(client, "unknown@example.com")
+    known, csrf = request_login_code(client)
+    assert unknown.status_code == known.status_code == 200
+    assert b"If an account exists" in unknown.data and b"If an account exists" in known.data
+    assert verify_login_code(client, csrf, "123456").status_code == 400
+    with app.app_context():
+        assert LoginCode.query.one().used_at is not None
+
+
+def test_email_code_request_rate_limit(recovery, monkeypatch):
+    client, unused_messages = recovery
+    codes = []
+    monkeypatch.setattr(app_module, "send_login_code_email", lambda config, recipient, code: codes.append(code))
+    for unused_request in range(4):
+        assert request_login_code(client)[0].status_code == 200
+    assert len(codes) == 3
+
+
+def test_email_code_smtp_message(recovery, monkeypatch):
+    sent = []
+    class FakeSMTP:
+        def __init__(self, host, port, **kwargs):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+        def ehlo(self):
+            pass
+        def starttls(self, context):
+            assert context.check_hostname
+        def login(self, username, password):
+            pass
+        def send_message(self, message):
+            sent.append(message)
+            return {}
+    monkeypatch.setattr(recovery_email.smtplib, "SMTP", FakeSMTP)
+    recovery_email.send_login_code_email(app.config, "recipient@example.com", "012345")
+    assert sent[0]["To"] == "recipient@example.com"
+    assert "012345" in sent[0].get_content()
+    assert "10 minutes" in sent[0].get_content()
 
 
 def test_email_recovery_complete_and_single_use(recovery):

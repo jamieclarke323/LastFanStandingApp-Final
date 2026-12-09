@@ -2,6 +2,29 @@
 {% block content %}
   <div class="card">
     <h1>Login</h1>
+    {% if code_mode %}
+    {% if code_enabled %}
+    {% if code_sent %}
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ session['recovery_csrf'] }}" />
+      <input type="hidden" name="action" value="verify" />
+      <label for="login-code">6-digit sign-in code</label>
+      <input id="login-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required />
+      <button type="submit">Sign in</button>
+    </form>
+    {% endif %}
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ session['recovery_csrf'] }}" />
+      <input type="hidden" name="action" value="request" />
+      <label for="code-email">Email</label>
+      <input id="code-email" type="email" name="email" autocomplete="email" required />
+      <button type="submit">{% if code_sent %}Request another code{% else %}Send sign-in code{% endif %}</button>
+    </form>
+    {% else %}
+    <p>Email sign-in is currently unavailable.</p>
+    {% endif %}
+    <p><a href="{{ url_for('login') }}">Sign in with password</a></p>
+    {% else %}
     <form method="post">
       <label for="login-email">Email</label>
       <input id="login-email" type="email" name="email" autocomplete="username" required />
@@ -9,7 +32,9 @@
       <input id="login-password" type="password" name="password" autocomplete="current-password" required />
       <button type="submit">Login</button>
     </form>
+    <p><a class="button secondary" href="{{ url_for('login_code') }}">Sign in with an email code</a></p>
     <p><a href="{{ url_for('forgot_password') }}">Forgot password?</a></p>
+    {% endif %}
     <p>Need an account? <a href="{{ url_for('register') }}">Register here</a></p>
   </div>
 {% endblock %}

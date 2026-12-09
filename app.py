@@ -27,7 +27,7 @@ from sqlalchemy import func
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from recovery_email import recovery_configured, send_password_reset_email
+from recovery_email import recovery_configured, send_login_code_email, send_password_reset_email
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("LFS_SECRET_KEY", "dev-secret-key")
@@ -155,6 +155,16 @@ class RecoveryRateLimit(db.Model):
     key = db.Column(db.String(64), primary_key=True)
     window = db.Column(db.Integer, primary_key=True)
     count = db.Column(db.Integer, nullable=False)
+
+
+class LoginCode(db.Model):
+    id = db.Column(db.String(64), primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    code_hash = db.Column(db.String(64), nullable=False)
+    password_fingerprint = db.Column(db.String(64), nullable=False)
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    used_at = db.Column(db.DateTime, nullable=True)
 
 
 class Competition(db.Model):
@@ -1578,6 +1588,84 @@ def login():
     return render_template("login.html")
 
 
+@app.route("/login/code", methods=["GET", "POST"])
+def login_code():
+    if current_user.is_authenticated:
+        return redirect(url_for("home"))
+    configured = recovery_configured(app.config)
+    recovery_csrf_token()
+    if request.method == "POST" and configured:
+        if not recovery_csrf_valid():
+            flash("This form has expired. Please try again.", "warning")
+            return render_template("login.html", code_mode=True, code_enabled=True, code_sent=bool(session.get("login_code_id"))), 400
+        action = request.form.get("action")
+        if action == "request":
+            email = request.form.get("email", "").strip().lower()
+            if not email or len(email) > 120 or "@" not in email:
+                flash("Please enter your registered email address.", "danger")
+                return render_template("login.html", code_mode=True, code_enabled=True), 400
+            ip_allowed = allow_recovery_attempt("login-code-request-ip", request.remote_addr or "unknown", 10)
+            email_allowed = allow_recovery_attempt("login-code-request-email", email, 3)
+            session["login_code_id"] = secrets.token_hex(32)
+            session["login_code_email"] = email
+            if ip_allowed and email_allowed:
+                users = User.query.filter(func.lower(User.email) == email).limit(2).all()
+                if len(users) == 1:
+                    code = f"{secrets.randbelow(1000000):06d}"
+                    challenge = LoginCode(
+                        id=session["login_code_id"], user_id=users[0].id,
+                        code_hash=login_code_hash(session["login_code_id"], code),
+                        password_fingerprint=hashlib.sha256(users[0].password_hash.encode()).hexdigest(),
+                        expires_at=recovery_now() + timedelta(minutes=10),
+                    )
+                    db.session.add(challenge)
+                    db.session.commit()
+                    try:
+                        send_login_code_email(app.config, users[0].email, code)
+                    except Exception as exc:
+                        app.logger.error("Sign-in code delivery failed (%s)", type(exc).__name__)
+                        challenge.used_at = recovery_now()
+                        db.session.commit()
+            flash("If an account exists for that email, a sign-in code has been sent. Check your inbox and spam folder.", "success")
+            return render_template("login.html", code_mode=True, code_enabled=True, code_sent=True)
+        if action == "verify":
+            challenge_id = session.get("login_code_id", "")
+            email = session.get("login_code_email", "")
+            code = request.form.get("code", "").strip()
+            ip_allowed = allow_recovery_attempt("login-code-verify-ip", request.remote_addr or "unknown", 30)
+            email_allowed = allow_recovery_attempt("login-code-verify-email", email, 10)
+            if ip_allowed and email_allowed and challenge_id and len(code) == 6 and code.isascii() and code.isdigit():
+                now = recovery_now()
+                updated = LoginCode.query.filter(
+                    LoginCode.id == challenge_id, LoginCode.used_at.is_(None),
+                    LoginCode.expires_at > now, LoginCode.attempts < 5,
+                ).update({"attempts": LoginCode.attempts + 1}, synchronize_session=False)
+                db.session.commit()
+                challenge = db.session.get(LoginCode, challenge_id) if updated else None
+                user = db.session.get(User, challenge.user_id) if challenge else None
+                if (challenge and user
+                        and hmac.compare_digest(challenge.code_hash, login_code_hash(challenge_id, code))
+                        and hmac.compare_digest(challenge.password_fingerprint, hashlib.sha256(user.password_hash.encode()).hexdigest())):
+                    claimed = LoginCode.query.filter(
+                        LoginCode.id == challenge_id, LoginCode.used_at.is_(None),
+                        LoginCode.expires_at > recovery_now(),
+                    ).update({"used_at": recovery_now()}, synchronize_session=False)
+                    db.session.commit()
+                    if claimed:
+                        session.pop("login_code_id", None)
+                        session.pop("login_code_email", None)
+                        login_user(user, remember=True)
+                        flash("Welcome back, {}".format(user.name), "success")
+                        return redirect(url_for("home"))
+            flash("The code is incorrect, expired or unavailable. Please try again or request a new code.", "danger")
+            return render_template("login.html", code_mode=True, code_enabled=True, code_sent=True), 400
+    return render_template("login.html", code_mode=True, code_enabled=configured, code_sent=bool(session.get("login_code_id")))
+
+
+def login_code_hash(challenge_id, code):
+    return hmac.new(str(app.config["SECRET_KEY"]).encode(), f"{challenge_id}:{code}".encode(), hashlib.sha256).hexdigest()
+
+
 @app.route("/register", methods=["GET", "POST"])
 def register():
     if current_user.is_authenticated:
@@ -1677,6 +1765,7 @@ def allow_recovery_attempt(scope, identifier, limit):
     allowed = db.session.execute(statement).rowcount == 1
     RecoveryRateLimit.query.filter(RecoveryRateLimit.window < window - 1).delete()
     PasswordResetToken.query.filter(PasswordResetToken.expires_at < recovery_now()).delete()
+    LoginCode.query.filter(LoginCode.expires_at < recovery_now()).delete()
     db.session.commit()
     return allowed
 
@@ -1696,7 +1785,7 @@ def pending_password_reset():
 
 @app.after_request
 def protect_password_pages(response):
-    if request.endpoint in {"forgot_password", "reset_password", "change_password"}:
+    if request.endpoint in {"forgot_password", "reset_password", "change_password", "login_code"}:
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Robots-Tag"] = "noindex, nofollow"
