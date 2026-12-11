@@ -45,6 +45,24 @@ def test_register_and_login_flow(client):
     assert b'Home' in login_response.data
 
 
+def test_account_links_are_in_footer_not_navbar(client):
+    client.post('/register', data={
+        'first_name': 'Footer',
+        'last_initial': 'T',
+        'email': 'footer@example.com',
+        'phone': '07999999999',
+        'password': 'password123',
+        'confirm_password': 'password123',
+    })
+    page = client.get('/')
+    navbar = page.data.split(b'</nav>', 1)[0]
+    footer = page.data.split(b'<footer class="site-footer">', 1)[1].split(b'</footer>', 1)[0]
+    assert b'Past competitions' not in navbar
+    assert b'Change password' not in navbar
+    assert b'Past competitions' in footer
+    assert b'Change password' in footer
+
+
 def test_register_form_field_names_match_backend(client):
     response = client.post('/register', data={
         'first_name': 'Taylor',

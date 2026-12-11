@@ -41,6 +41,9 @@
 }
 
 body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
   margin: 0;
   font-family: var(--font-body);
   font-weight: 500;
@@ -145,9 +148,31 @@ body.is-navigating .page-loading-bar::before {
 }
 
 main {
+  flex: 1;
+  width: 100%;
   max-width: 1080px;
   margin: 2rem auto;
   padding: 0 1rem 2rem;
+}
+
+.site-footer {
+  display: flex;
+  justify-content: center;
+  gap: 1.25rem;
+  padding: 0.75rem 1rem 1rem;
+  border-top: 1px solid var(--line);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.site-footer a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.site-footer a:hover {
+  color: var(--text);
+  text-decoration: underline;
 }
 
 .card {
