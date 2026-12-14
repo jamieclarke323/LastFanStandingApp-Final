@@ -39,6 +39,11 @@
   }
 
   function drawBadge(ctx, badge, images, x, y, size) {
+    if (badge && badge.outcome) {
+      ctx.fillStyle = badge.outcome === 'win' ? '#22c55e' : '#ef4444';
+      roundedRect(ctx, x - size * 0.08, y - size * 0.08, size * 1.16, size * 1.16, size * 0.22);
+      ctx.fill();
+    }
     if (badge && badge.badge_url) {
       const image = images.get(badge.badge_url);
       const scale = Math.min(size / image.width, size / image.height);

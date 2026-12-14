@@ -2306,11 +2306,12 @@ def view_selections(competition_id: int, matchweek: int):
             current_fixtures[fixture["home"]] = f"{fixture['away']} (H)"
             current_fixtures[fixture["away"]] = f"{fixture['home']} (A)"
 
-        def badge_data(team_name):
+        def badge_data(team_name, week):
             filename = get_team_badge_filename(team_name)
             return {
                 "team_name": team_name,
                 "badge_url": url_for("files_asset", filename=filename) if filename else None,
+                "outcome": get_pick_outcome(week, team_name, result_lookup=fixture_result_lookup),
             }
 
         for membership in memberships:
@@ -2328,9 +2329,9 @@ def view_selections(competition_id: int, matchweek: int):
             summary_players.append({
                 "name": user.name,
                 "lives": lives,
-                "current_pick": badge_data(current_pick.team_name) if current_pick else None,
+                "current_pick": badge_data(current_pick.team_name, matchweek) if current_pick else None,
                 "fixture": current_fixtures.get(current_pick.team_name) if current_pick else None,
-                "previous_picks": [badge_data(pick.team_name) for pick in previous_picks],
+                "previous_picks": [badge_data(pick.team_name, pick.matchweek) for pick in previous_picks],
             })
         summary_players.sort(key=lambda player: player["name"].lower())
 
