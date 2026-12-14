@@ -41,7 +41,7 @@
   function drawBadge(ctx, badge, images, x, y, size) {
     if (badge && badge.outcome) {
       ctx.fillStyle = badge.outcome === 'win' ? '#22c55e' : '#ef4444';
-      roundedRect(ctx, x - size * 0.08, y - size * 0.08, size * 1.16, size * 1.16, size * 0.22);
+      roundedRect(ctx, x - size * 0.1, y - size * 0.1, size * 1.2, size * 1.2, size * 0.24);
       ctx.fill();
     }
     if (badge && badge.badge_url) {
@@ -140,7 +140,7 @@
       }
 
       const badgeSize = 39;
-      const badgeGap = 5;
+      const badgeGap = 9;
       const total = player.previous_picks.length * badgeSize + Math.max(0, player.previous_picks.length - 1) * badgeGap;
       const start = x + (cardWidth - total) / 2;
       player.previous_picks.forEach(function (badge, i) {

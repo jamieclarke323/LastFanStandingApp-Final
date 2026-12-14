@@ -211,6 +211,17 @@ def test_picks_summary_uses_week_lives_fixtures_and_previous_five(setup_app, mon
     assert item['fixture'] == 'Brentford (H)'
     assert [pick['team_name'] for pick in item['previous_picks']] == teams[1:]
     assert all(pick['badge_url'] for pick in item['previous_picks'])
+    assert item['current_pick']['outcome'] is None
+
+    db.session.add_all([
+        FixtureResult(matchweek=2, home_team='Chelsea', away_team='Coventry', result='home_win'),
+        FixtureResult(matchweek=3, home_team='Everton', away_team='Coventry', result='draw'),
+        FixtureResult(matchweek=7, home_team='Fulham', away_team='Brentford', result='home_win'),
+    ])
+    db.session.commit()
+    item = summary_data(client.get(f'/view_selections/{first.id}/7'))['players'][0]
+    assert item['current_pick']['outcome'] == 'win'
+    assert [pick['outcome'] for pick in item['previous_picks']][:2] == ['win', 'loss']
 
     MemberMatchweekResolution.query.filter_by(competition_id=first.id, user_id=outsider.id, matchweek=3).one().lost_life = False
     db.session.commit()
